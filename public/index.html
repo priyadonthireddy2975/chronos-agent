@@ -5,29 +5,82 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chronos</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:16px;display:flex;flex-direction:column;height:100vh;box-sizing:border-box}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;display:flex;height:100dvh;color:#0f172a}
+aside{width:260px;border-right:1px solid #e2e8f0;display:flex;flex-direction:column;padding:12px;gap:10px;background:#f8fafc}
+main{flex:1;display:flex;flex-direction:column;padding:16px;min-width:0}
+#chat{max-width:760px;width:100%;margin:0 auto;display:flex;flex-direction:column;flex:1;min-height:0}
 #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-bottom:12px}
-.msg{padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.5;max-width:85%}
+.msg{padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.5;max-width:85%;overflow-wrap:anywhere}
 .user{align-self:flex-end;background:#2563eb;color:#fff}
 .assistant{align-self:flex-start;background:#f1f5f9}
+.status{align-self:flex-start;color:#64748b;font-size:14px;padding:0 4px}
+.sources{font-size:13px;color:#475569;margin-top:8px;white-space:normal}
+.sources a{color:#2563eb}
 form{display:flex;gap:8px}
-input{flex:1;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px}
-button{padding:12px 18px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:16px;cursor:pointer}
-button:disabled{opacity:.5}
+input[type=text]{flex:1;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px}
+button{padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.ghost{background:#fff;color:#0f172a;border:1px solid #cbd5e1}
+#list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.item{text-align:left;padding:8px 10px;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:8px;font-size:14px;line-height:1.3}
+.item.active{border-color:#2563eb;background:#eff6ff}
+.item small{display:block;color:#64748b;margin-top:2px}
+.profile{display:flex;gap:6px}
+.profile input{min-width:0;font-size:14px;padding:8px}
+.profile button{padding:8px 10px;font-size:14px}
+label{font-size:12px;color:#64748b}
+.empty{color:#64748b;text-align:center;margin:auto;padding:24px}
+@media(max-width:700px){body{flex-direction:column}aside{width:100%;max-height:34vh;border-right:0;border-bottom:1px solid #e2e8f0}}
 </style>
 </head>
 <body>
-<div id="log"></div>
+<aside>
+<button id="new" type="button">New chat</button>
+<div id="list" aria-label="Conversations"></div>
+<div>
+<label for="profile">Profile (keeps memory separate)</label>
+<div class="profile"><input id="profile" type="text" maxlength="40" autocomplete="off"><button id="setProfile" class="ghost" type="button">Use</button></div>
+</div>
+</aside>
+<main>
+<div id="chat">
+<div id="log" aria-live="polite"></div>
 <form id="form">
-<input id="input" placeholder="Ask anything" autocomplete="off" autofocus>
-<button id="send">Send</button>
+<input id="input" type="text" placeholder="Ask anything" autocomplete="off" aria-label="Message" autofocus>
+<button id="send" type="submit">Send</button>
 </form>
+</div>
+</main>
 <script>
 const log = document.getElementById("log");
 const form = document.getElementById("form");
 const input = document.getElementById("input");
 const send = document.getElementById("send");
-const history = [];
+const list = document.getElementById("list");
+const profileInput = document.getElementById("profile");
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function store(key, value) {
+  try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch { return null; }
+  return null;
+}
+
+const params = new URLSearchParams(location.search);
+let profile = (params.get("profile") || store("chronos.profile") || "default").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40) || "default";
+store("chronos.profile", profile);
+profileInput.value = profile;
+
+let conversationId = null;
+let busy = false;
+
+function headers() {
+  return { "Content-Type": "application/json", "x-profile": profile };
+}
+
+function newId() {
+  return crypto.randomUUID();
+}
 
 function addMessage(role, text) {
   const el = document.createElement("div");
@@ -38,48 +91,150 @@ function addMessage(role, text) {
   return el;
 }
 
+function addSources(bubble, sources) {
+  if (!sources || !sources.length) return;
+  const box = document.createElement("div");
+  box.className = "sources";
+  sources.forEach((source) => {
+    const line = document.createElement("div");
+    const link = document.createElement("a");
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = source.title;
+    line.append("[" + source.id + "] ", link, source.publishedDate ? " (" + source.publishedDate + ")" : "");
+    box.appendChild(line);
+  });
+  bubble.appendChild(box);
+}
+
+function showEmpty() {
+  log.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "empty";
+  empty.textContent = "Ask a question. Chronos can search the web and remembers earlier conversations.";
+  log.appendChild(empty);
+}
+
+async function loadConversation(id) {
+  conversationId = id;
+  store("chronos.conversation", id);
+  history.replaceState(null, "", "#c=" + id);
+  log.textContent = "";
+  try {
+    const response = await fetch("/api/conversations/" + id, { headers: headers() });
+    const data = await response.json();
+    if (!data.messages.length) { showEmpty(); } else {
+      data.messages.forEach((m) => {
+        const bubble = addMessage(m.role, m.content);
+        if (m.role === "assistant") addSources(bubble, m.sources);
+      });
+    }
+  } catch {
+    showEmpty();
+  }
+  await refreshList();
+}
+
+async function refreshList() {
+  try {
+    const response = await fetch("/api/conversations", { headers: headers() });
+    const data = await response.json();
+    list.textContent = "";
+    data.conversations.forEach((c) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "item" + (c.id === conversationId ? " active" : "");
+      const title = (c.title || "Conversation").slice(0, 60);
+      button.textContent = title;
+      const small = document.createElement("small");
+      small.textContent = new Date(c.last_at).toLocaleString();
+      button.appendChild(small);
+      button.addEventListener("click", () => { if (!busy) loadConversation(c.id); });
+      list.appendChild(button);
+    });
+  } catch {}
+}
+
+function startNew() {
+  if (busy) return;
+  conversationId = newId();
+  store("chronos.conversation", conversationId);
+  history.replaceState(null, "", "#c=" + conversationId);
+  showEmpty();
+  refreshList();
+  input.focus();
+}
+
+document.getElementById("new").addEventListener("click", startNew);
+document.getElementById("setProfile").addEventListener("click", () => {
+  const value = profileInput.value.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40) || "default";
+  profile = value;
+  profileInput.value = value;
+  store("chronos.profile", value);
+  startNew();
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || busy) return;
   input.value = "";
+  busy = true;
   send.disabled = true;
-  history.push({ role: "user", content: text });
+  const empty = log.querySelector(".empty");
+  if (empty) empty.remove();
   addMessage("user", text);
+  const statusEl = addMessage("status", "");
   const bubble = addMessage("assistant", "");
   let answer = "";
 
-  const response = await fetch("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages: history }),
-  });
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ message: text, conversationId, timezone }),
+    });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop();
-    for (const part of parts) {
-      if (!part.startsWith("data: ")) continue;
-      const event = JSON.parse(part.slice(6));
-      if (event.type === "delta") {
-        answer += event.text;
-        bubble.textContent = answer;
-        log.scrollTop = log.scrollHeight;
-      } else if (event.type === "error") {
-        bubble.textContent = "Error: " + event.message;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
+      for (const part of parts) {
+        if (!part.startsWith("data: ")) continue;
+        const event = JSON.parse(part.slice(6));
+        if (event.type === "delta") {
+          answer += event.text;
+          bubble.textContent = answer;
+          statusEl.textContent = "";
+          log.scrollTop = log.scrollHeight;
+        } else if (event.type === "status") {
+          statusEl.textContent = event.text;
+        } else if (event.type === "sources") {
+          addSources(bubble, event.sources);
+        } else if (event.type === "error") {
+          bubble.textContent = "Error: " + event.message;
+        }
       }
     }
+  } catch (error) {
+    bubble.textContent = "Error: " + (error && error.message ? error.message : "request failed");
   }
-  if (answer) history.push({ role: "assistant", content: answer });
+  if (!answer && !bubble.textContent) bubble.textContent = "No reply received. Check the terminal running npm run dev.";
+  statusEl.remove();
+  busy = false;
   send.disabled = false;
   input.focus();
+  refreshList();
 });
+
+const fromHash = (location.hash.match(/^#c=([A-Za-z0-9_-]{8,80})$/) || [])[1];
+loadConversation(fromHash || store("chronos.conversation") || newId());
 </script>
 </body>
 </html>
