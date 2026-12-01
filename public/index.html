@@ -16,7 +16,11 @@ main{flex:1;display:flex;flex-direction:column;padding:16px;min-width:0}
 .assistant{align-self:flex-start;background:#f1f5f9}
 .status{align-self:flex-start;color:#64748b;font-size:14px;padding:0 4px}
 .sources{font-size:13px;color:#475569;margin-top:8px;white-space:normal}
+.sources summary{cursor:pointer;color:#64748b}
 .sources a{color:#2563eb}
+.sources div{margin-top:4px}
+a.cite{color:#2563eb;text-decoration:none;font-size:12px}
+.item .live{color:#2563eb}
 form{display:flex;gap:8px}
 input[type=text]{flex:1;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px}
 button{padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
@@ -72,7 +76,7 @@ store("chronos.profile", profile);
 profileInput.value = profile;
 
 let conversationId = null;
-let busy = false;
+const streams = new Map();
 
 function headers() {
   return { "Content-Type": "application/json", "x-profile": profile };
@@ -80,6 +84,10 @@ function headers() {
 
 function newId() {
   return crypto.randomUUID();
+}
+
+function updateSend() {
+  send.disabled = streams.has(conversationId);
 }
 
 function addMessage(role, text) {
@@ -93,8 +101,11 @@ function addMessage(role, text) {
 
 function addSources(bubble, sources) {
   if (!sources || !sources.length) return;
-  const box = document.createElement("div");
+  const box = document.createElement("details");
   box.className = "sources";
+  const summary = document.createElement("summary");
+  summary.textContent = "Sources (" + sources.length + ")";
+  box.appendChild(summary);
   sources.forEach((source) => {
     const line = document.createElement("div");
     const link = document.createElement("a");
@@ -108,13 +119,31 @@ function addSources(bubble, sources) {
   bubble.appendChild(box);
 }
 
-
-function inline(parent, text) {
-  text.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+function inline(parent, text, urls) {
+  text.split(/(\*\*[^*]+\*\*|\[\d+(?:\s*,\s*\d+)*\])/g).forEach((part) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       const strong = document.createElement("strong");
       strong.textContent = part.slice(2, -2);
       parent.appendChild(strong);
+    } else if (/^\[\d+(?:\s*,\s*\d+)*\]$/.test(part)) {
+      parent.appendChild(document.createTextNode("["));
+      part.slice(1, -1).split(",").forEach((raw, i) => {
+        const id = Number(raw.trim());
+        if (i) parent.appendChild(document.createTextNode(", "));
+        const url = urls.get(id);
+        if (url) {
+          const a = document.createElement("a");
+          a.className = "cite";
+          a.href = url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = String(id);
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(String(id)));
+        }
+      });
+      parent.appendChild(document.createTextNode("]"));
     } else if (part) {
       parent.appendChild(document.createTextNode(part));
     }
@@ -123,9 +152,9 @@ function inline(parent, text) {
 
 function renumber(text, sources) {
   const used = [];
-  text.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, ids) => {
+  text.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (m, ids) => {
     ids.split(",").forEach((x) => { const n = Number(x.trim()); if (!used.includes(n)) used.push(n); });
-    return _;
+    return m;
   });
   const known = new Map((sources || []).map((src) => [src.id, src]));
   const order = used.filter((n) => known.has(n));
@@ -139,19 +168,20 @@ function renumber(text, sources) {
 
 function renderAnswer(bubble, rawText, rawSources) {
   const { text, sources } = renumber(rawText, rawSources);
+  const urls = new Map(sources.map((src) => [src.id, src.url]));
   bubble.textContent = "";
   bubble.style.whiteSpace = "normal";
-  let list = null;
+  let items = null;
   text.split("\n").forEach((line) => {
     const item = line.match(/^\s*[*-]\s+(.*)$/);
     if (item) {
-      if (!list) { list = document.createElement("ul"); list.style.margin = "4px 0"; list.style.paddingLeft = "20px"; bubble.appendChild(list); }
+      if (!items) { items = document.createElement("ul"); items.style.margin = "4px 0"; items.style.paddingLeft = "20px"; bubble.appendChild(items); }
       const li = document.createElement("li");
-      inline(li, item[1]);
-      list.appendChild(li);
+      inline(li, item[1], urls);
+      items.appendChild(li);
     } else {
-      list = null;
-      if (line.trim()) { const p = document.createElement("p"); p.style.margin = "4px 0"; inline(p, line); bubble.appendChild(p); }
+      items = null;
+      if (line.trim()) { const p = document.createElement("p"); p.style.margin = "4px 0"; inline(p, line, urls); bubble.appendChild(p); }
     }
   });
   addSources(bubble, sources);
@@ -165,23 +195,39 @@ function showEmpty() {
   log.appendChild(empty);
 }
 
+function attachStream(id, shown) {
+  const stream = streams.get(id);
+  if (!stream) return;
+  const empty = log.querySelector(".empty");
+  if (empty) empty.remove();
+  const last = shown[shown.length - 1];
+  if (!last || last.role !== "user" || last.content !== stream.question) addMessage("user", stream.question);
+  stream.statusEl = addMessage("status", stream.status);
+  stream.bubble = addMessage("assistant", stream.answer);
+}
+
 async function loadConversation(id) {
   conversationId = id;
   store("chronos.conversation", id);
   history.replaceState(null, "", "#c=" + id);
   log.textContent = "";
+  let shown = [];
   try {
     const response = await fetch("/api/conversations/" + id, { headers: headers() });
     const data = await response.json();
-    if (!data.messages.length) { showEmpty(); } else {
-      data.messages.forEach((m) => {
-        const bubble = addMessage(m.role, m.content);
-        if (m.role === "assistant") renderAnswer(bubble, m.content, m.sources);
-      });
-    }
+    if (conversationId !== id) return;
+    shown = data.messages;
+    if (!shown.length && !streams.has(id)) showEmpty();
+    shown.forEach((m) => {
+      const bubble = addMessage(m.role, m.content);
+      if (m.role === "assistant") renderAnswer(bubble, m.content, m.sources);
+    });
   } catch {
-    showEmpty();
+    if (conversationId !== id) return;
+    if (!streams.has(id)) showEmpty();
   }
+  attachStream(id, shown);
+  updateSend();
   await refreshList();
 }
 
@@ -194,23 +240,28 @@ async function refreshList() {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "item" + (c.id === conversationId ? " active" : "");
-      const title = (c.title || "Conversation").slice(0, 60);
-      button.textContent = title;
+      button.textContent = (c.title || "Conversation").slice(0, 60);
       const small = document.createElement("small");
       small.textContent = new Date(c.last_at).toLocaleString();
+      if (streams.has(c.id)) {
+        const live = document.createElement("span");
+        live.className = "live";
+        live.textContent = "  replying...";
+        small.appendChild(live);
+      }
       button.appendChild(small);
-      button.addEventListener("click", () => { if (!busy) loadConversation(c.id); });
+      button.addEventListener("click", () => { if (c.id !== conversationId) loadConversation(c.id); });
       list.appendChild(button);
     });
   } catch {}
 }
 
 function startNew() {
-  if (busy) return;
   conversationId = newId();
   store("chronos.conversation", conversationId);
   history.replaceState(null, "", "#c=" + conversationId);
   showEmpty();
+  updateSend();
   refreshList();
   input.focus();
 }
@@ -224,30 +275,38 @@ document.getElementById("setProfile").addEventListener("click", () => {
   startNew();
 });
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const text = input.value.trim();
-  if (!text || busy) return;
-  input.value = "";
-  busy = true;
-  send.disabled = true;
+function visible(stream, id) {
+  return conversationId === id && stream.bubble && stream.bubble.isConnected;
+}
+
+async function ask(id, text) {
+  const stream = { question: text, answer: "", status: "", bubble: null, statusEl: null, listed: false };
+  streams.set(id, stream);
   const empty = log.querySelector(".empty");
   if (empty) empty.remove();
   addMessage("user", text);
-  const statusEl = addMessage("status", "");
-  const bubble = addMessage("assistant", "");
-  let answer = "";
+  stream.statusEl = addMessage("status", "");
+  stream.bubble = addMessage("assistant", "");
+  updateSend();
 
+  const draw = () => {
+    if (!visible(stream, id)) return;
+    stream.statusEl.textContent = stream.status;
+    if (stream.answer) stream.bubble.textContent = stream.answer;
+    log.scrollTop = log.scrollHeight;
+  };
+
+  let sources = null;
+  let errorText = "";
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ message: text, conversationId, timezone }),
+      body: JSON.stringify({ message: text, conversationId: id, timezone }),
     });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -257,31 +316,44 @@ form.addEventListener("submit", async (event) => {
       for (const part of parts) {
         if (!part.startsWith("data: ")) continue;
         const event = JSON.parse(part.slice(6));
+        if (!stream.listed) { stream.listed = true; refreshList(); }
         if (event.type === "delta") {
-          answer += event.text;
-          bubble.textContent = answer;
-          statusEl.textContent = "";
-          log.scrollTop = log.scrollHeight;
+          stream.answer += event.text;
+          stream.status = "";
         } else if (event.type === "status") {
-          statusEl.textContent = event.text;
+          stream.status = event.text;
         } else if (event.type === "final") {
-          answer = event.text;
+          stream.answer = event.text;
         } else if (event.type === "sources") {
-          renderAnswer(bubble, answer, event.sources);
+          sources = event.sources;
         } else if (event.type === "error") {
-          bubble.textContent = "Error: " + event.message;
+          errorText = "Error: " + event.message;
         }
+        draw();
       }
     }
   } catch (error) {
-    bubble.textContent = "Error: " + (error && error.message ? error.message : "request failed");
+    errorText = "Error: " + (error && error.message ? error.message : "request failed");
   }
-  if (!answer && !bubble.textContent) bubble.textContent = "No reply received. Check the terminal running npm run dev.";
-  statusEl.remove();
-  busy = false;
-  send.disabled = false;
-  input.focus();
+
+  streams.delete(id);
+  if (visible(stream, id)) {
+    stream.statusEl.remove();
+    if (errorText) stream.bubble.textContent = errorText;
+    else if (!stream.answer) stream.bubble.textContent = "No reply received. Check the terminal running npm run dev.";
+    else renderAnswer(stream.bubble, stream.answer, sources || []);
+    input.focus();
+  }
+  updateSend();
   refreshList();
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text || streams.has(conversationId)) return;
+  input.value = "";
+  ask(conversationId, text);
 });
 
 const fromHash = (location.hash.match(/^#c=([A-Za-z0-9_-]{8,80})$/) || [])[1];
