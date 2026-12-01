@@ -5,7 +5,7 @@ export type TimingState = "within_period" | "before_period" | "unknown";
 export type Timing = { state: TimingState; note: string };
 
 const unknownNote =
-  "No effective date was established. Do not say it changed since the earlier answer. Say it differs from what was recorded and that the date of the change could not be established.";
+  "No effective date was established. Do not say it changed since the earlier answer, and do not say nothing changed. Say it differs from what was recorded and that the date of the change could not be established.";
 
 function iso(ms: number) {
   return new Date(ms).toISOString().slice(0, 10);
@@ -43,7 +43,7 @@ export function assessTiming(saidAt: string, effectiveDate: string | null, now: 
   if (high < recordedDay) {
     return {
       state: "before_period",
-      note: "The change took effect before the earlier answer was recorded, so that answer was already outdated. This is not a change since then.",
+      note: "The change took effect before the earlier answer was recorded, so that answer was already outdated when it was given. Do not describe this as a recent change, and do not claim that nothing has changed since then.",
     };
   }
   if (low === high ? low >= recordedDay : low > recordedDay) {

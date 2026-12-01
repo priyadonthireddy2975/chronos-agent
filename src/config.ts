@@ -3,6 +3,7 @@ import "dotenv/config";
 export const config = {
   port: Number(process.env.PORT ?? 3000),
   model: process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
+  temperature: process.env.GEMINI_TEMPERATURE ? Number(process.env.GEMINI_TEMPERATURE) : 0.3,
   thinkingLevel: (process.env.GEMINI_THINKING ?? "low") as "minimal" | "low" | "medium" | "high",
   embeddingModel: process.env.EMBEDDING_MODEL ?? "gemini-embedding-001",
   embeddingDims: 768,

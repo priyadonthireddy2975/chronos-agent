@@ -47,13 +47,27 @@ export function buildVerdict({ claim, currentValue, sourceId, effectiveDate, sou
     }
   }
 
+  const stillListed = chosen
+    ? sources.filter(
+        (s) =>
+          s !== chosen &&
+          supportsValue(claim.value, s.snippet) &&
+          validateClaimSource(`${claim.subject} ${claim.value}`, s, { entities: tokens, now }).ok,
+      )
+    : [];
+
   const compared = compareValues(claim.value, currentValue, chosen?.snippet ?? null);
   const timing = assessTiming(claim.said_at, effectiveDate, now);
-  const status = decideStatus(compared.outcome, timing.state);
+  let status = decideStatus(compared.outcome, timing.state);
+  const conflict = compared.outcome === "different" && stillListed.length > 0;
+  if (conflict && status === "CHANGED") status = "DIFFERENCE_DETECTED";
 
   let reason = evidenceNote && compared.outcome === "insufficient" ? evidenceNote : compared.reason;
   if (status === "DIFFERENCE_DETECTED") reason = `${compared.reason} ${timing.note}`;
   if (status === "CHANGED") reason = `${compared.reason} ${timing.note}`;
+  if (conflict) {
+    reason = `${compared.reason} Sources disagree: another source for this subject still lists the earlier value (${stillListed.map((s) => s.url).join(", ")}). They may describe different plans or tiers, so say that the sources conflict instead of choosing one silently.`;
+  }
 
   return {
     status,
@@ -63,6 +77,7 @@ export function buildVerdict({ claim, currentValue, sourceId, effectiveDate, sou
     source: chosen ?? null,
     source_official: chosen ? officialScore(chosen.url, tokens) >= 2 : false,
     evidence_note: evidenceNote,
+    sources_disagree: conflict,
     old_value_origin: "earlier conversation",
     old_value_basis:
       claim.evidence === "supported"

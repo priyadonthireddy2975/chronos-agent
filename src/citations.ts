@@ -125,3 +125,9 @@ export function auditCitations(text: string, sources: AuditSource[], context: { 
   });
   return { text: lines.join("\n"), removed: rejections.length, rejections };
 }
+
+export function scrubInternal(text: string) {
+  return text
+    .replace(/\s*\((?:fact|claim)s?\s+#?\d+(?:\s*(?:,|and)\s*#?\d+)*\)/gi, "")
+    .replace(/\b(?:fact|claim)\s+#?\d+\b/gi, "that earlier statement");
+}

@@ -10,7 +10,7 @@ const db = await import("../src/memory/db.js");
 const { config } = await import("../src/config.js");
 const { resolveDates } = await import("../src/time.js");
 const { buildMemoryPack } = await import("../src/memory/retrieve.js");
-const { citedIds, auditCitations } = await import("../src/citations.js");
+const { citedIds, auditCitations, scrubInternal } = await import("../src/citations.js");
 const { assessTiming } = await import("../src/agent/timing.js");
 const { buildVerdict } = await import("../src/agent/verdict.js");
 const { runSearch } = await import("../src/agent/searchTool.js");
@@ -79,6 +79,18 @@ test("verdict: a source about a different entity is not accepted even if the val
   const v = verdict(claim("Quillfin Basic", "$15 per month"), "$18 per month", 4, "30 November 2026", [other]);
   return v.status === "UNVERIFIED" && v.source === null;
 });
+test("verdict: when another source still lists the earlier value the sources are reported as disagreeing", () => {
+  const legacy = src(8, "Quillfin legacy tiers", "https://quillfin.com/docs/legacy", "Quillfin Basic legacy tier costs $18 per month.");
+  const still = src(9, "Quillfin plans", "https://quillfin.com/plans", "Quillfin Basic starts at $15 per month.");
+  const v = verdict(claim("Quillfin Basic", "$15 per month"), "$18 per month", 8, "30 November 2026", [legacy, still]);
+  return v.status === "DIFFERENCE_DETECTED" && v.sources_disagree && v.reason.includes("Sources disagree");
+});
+test("verdict: with no conflicting source a confirmed change is still CHANGED", () => {
+  const v = verdict(claim("Quillfin Basic", "$15 per month"), "$18 per month", 1, "30 November 2026", [quillfinPage]);
+  return v.status === "CHANGED" && !v.sources_disagree;
+});
+test("scrub: internal fact numbers never reach the user", () =>
+  scrubInternal("Quillfin differs from the $19 plan recorded last Tuesday (fact 11). Zorbex is fine (fact 13).") === "Quillfin differs from the $19 plan recorded last Tuesday. Zorbex is fine." && !/fact\s*\d/i.test(scrubInternal("see fact 12 above")));
 test("verdict: official site is preferred over a third-party article", () => {
   const blog = src(5, "Quillfin pricing explained", "https://reviewsite.example/quillfin-pricing", "Quillfin Basic costs $18 per month.");
   const official = src(6, "Quillfin Pricing", "https://www.quillfin.com/pricing", "Quillfin Basic costs $18 per month per seat.");
@@ -101,6 +113,10 @@ test("timing: a day inside the earlier answer's own date counts as within the pe
 test("verdict: a month-only effective date that overlaps stays DIFFERENCE_DETECTED without claiming outdated", () => {
   const v = verdict(claim("Quillfin Basic", "$15 per month"), "$18 per month", 1, "November 2026", [quillfinPage]);
   return v.status === "DIFFERENCE_DETECTED" && !v.reason.includes("already outdated") && v.reason.includes("unclear");
+});
+test("timing: notes never invite a 'nothing changed' claim", () => {
+  const notes = [assessTiming(recordedAt, "1 October 2026", tuesday).note, assessTiming(recordedAt, null, tuesday).note];
+  return notes.every((n) => !/not a change since then/i.test(n)) && notes.every((n) => /do not/i.test(n));
 });
 test("timing: no effective date stays unknown", () => assessTiming(recordedAt, null, tuesday).state === "unknown");
 test("timing: a future effective date is not a change that has happened", () => assessTiming(recordedAt, "1 March 2027", new Date("2026-12-01T09:00:00Z")).state === "unknown");

@@ -10,7 +10,7 @@ import { addTurn, addTurnWithJobs, conversationTurns, listConversations, recentT
 import { buildMemoryPack } from "./memory/retrieve.js";
 import { safeTimezone } from "./time.js";
 import { startWorker } from "./jobs/worker.js";
-import { auditCitations, citedIds } from "./citations.js";
+import { auditCitations, citedIds, scrubInternal } from "./citations.js";
 
 const idPattern = /^[A-Za-z0-9_-]{8,80}$/;
 const profilePattern = /^[a-z0-9_-]{1,40}$/;
@@ -121,7 +121,7 @@ app.post("/api/chat", async (request, reply) => {
 
   if (!failed && answer) {
     const all = [...registry.values()];
-    const audited = auditCitations(answer, all, { sinceDate: windowStart, now, known: [...known] });
+    const audited = auditCitations(scrubInternal(answer), all, { sinceDate: windowStart, now, known: [...known] });
     for (const r of audited.rejections) console.log(`citation rejected [${r.id}]: ${r.reason} | ${r.segment.slice(0, 120)}`);
     answer = audited.text;
     send({ type: "final", text: answer });
