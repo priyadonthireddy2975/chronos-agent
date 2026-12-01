@@ -15,7 +15,7 @@ export function registerHit(registry: Map<string, Source>, hit: Hit) {
     registry.set(hit.url, source);
   }
   if (hit.content && !source.snippet.includes(hit.content)) {
-    source.snippet = `${source.snippet} ${hit.content}`.trim().slice(0, 2400);
+    source.snippet = `${source.snippet} ${hit.content}`.trim().slice(0, 3600);
   }
   return source;
 }

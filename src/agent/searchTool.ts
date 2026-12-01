@@ -1,4 +1,4 @@
-import { searchWeb, type SearchParams } from "../tools/search.js";
+import { fetchPage, searchWeb, type SearchParams } from "../tools/search.js";
 import { officialScore, registerHit, type Source } from "../sources.js";
 import { subjectTokens } from "../text.js";
 
@@ -7,6 +7,7 @@ export async function runSearch(
   params: SearchParams,
   search: typeof searchWeb = searchWeb,
   known?: Set<string>,
+  pageFetch: (url: string) => Promise<string | null> = fetchPage,
 ) {
   const outcome = await search(params);
   const tokens = subjectTokens(params.query);
@@ -14,8 +15,11 @@ export async function runSearch(
   const ordered = outcome.hits
     .map((hit, index) => ({ hit, index, score: officialScore(hit.url, tokens) }))
     .sort((a, b) => b.score - a.score || a.index - b.index);
+  const best = ordered.find((o) => o.score >= 3);
+  const excerpt = best ? await pageFetch(best.hit.url) : null;
   const results = ordered.map(({ hit, score }) => {
-    const source = registerHit(registry, hit);
+    const content = excerpt && best && best.hit === hit ? `${hit.content} OFFICIAL PAGE EXCERPT: ${excerpt}` : hit.content;
+    const source = registerHit(registry, { ...hit, content });
     const published = hit.publishedDate ? Date.parse(hit.publishedDate) : NaN;
     const onOrAfterSince = params.since && !Number.isNaN(published) ? published >= Date.parse(params.since) : null;
     return {
@@ -25,7 +29,7 @@ export async function runSearch(
       publishedDate: hit.publishedDate,
       official: score >= 2,
       on_or_after_since: onOrAfterSince,
-      snippet: hit.content,
+      snippet: content,
     };
   });
   return { retrievedAt: outcome.retrievedAt, results };

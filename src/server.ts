@@ -57,6 +57,11 @@ app.post("/api/chat", async (request, reply) => {
   const { message, conversationId } = parsed.data;
   const timezone = safeTimezone(parsed.data.timezone);
   const now = new Date();
+  const startedAt = Date.now();
+  let firstTokenMs: number | null = null;
+  let steps = 0;
+  let searches = 0;
+  let compares = 0;
 
   reply.raw.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -96,9 +101,14 @@ app.post("/api/chat", async (request, reply) => {
 
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
+        if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt;
         answer += part.text;
         send({ type: "delta", text: part.text });
+      } else if (part.type === "finish-step") {
+        steps++;
       } else if (part.type === "tool-call") {
+        if (part.toolName === "web_search") searches++;
+        else compares++;
         if (part.toolName === "web_search") {
           const input = part.input as { query?: string };
           send({ type: "status", text: `Searching: ${input.query ?? ""}` });
@@ -141,6 +151,9 @@ app.post("/api/chat", async (request, reply) => {
           : [],
     );
     send({ type: "sources", sources: sources.map(publicSource) });
+    const metrics = { firstTokenMs, totalMs: Date.now() - startedAt, steps, searches, compares };
+    console.log("metrics:", metrics);
+    send({ type: "metrics", ...metrics });
     send({ type: "done" });
   }
   reply.raw.end();
@@ -150,6 +163,9 @@ app.post("/api/chat", async (request, reply) => {
 if (!config.hasGeminiKey) {
   console.warn("GOOGLE_GENERATIVE_AI_API_KEY is not set");
 }
+
+process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
+process.on("uncaughtException", (error) => console.error("uncaught exception:", error));
 
 startWorker();
 await app.listen({ port: config.port, host: "0.0.0.0" });

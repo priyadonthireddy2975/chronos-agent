@@ -101,3 +101,56 @@ export function searchWeb(params: SearchParams): Promise<SearchOutcome> {
   }
   return value;
 }
+
+const extractEndpoint = "https://api.tavily.com/extract";
+const pageCache = new Map<string, { expires: number; value: Promise<string | null> }>();
+
+export function pickExcerpt(raw: string, limit = 1800) {
+  const lines = raw
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((l) => l.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean);
+  const hot =
+    /[$€£₹]\s?\d|\b\d[\d,.]*\s?(?:usd|eur|inr)\b|per\s+(?:month|year|user|seat|hour)|\/\s?(?:mo|month|yr|year)|\bv?\d+\.\d+(?:\.\d+)?\b|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}?,?\s*\d{4}/i;
+  const picked: string[] = [];
+  let used = 0;
+  let skipUntil = -1;
+  for (let i = 0; i < lines.length && used < limit; i++) {
+    if (i <= skipUntil || !hot.test(lines[i])) continue;
+    const chunk = [lines[i - 1], lines[i], lines[i + 1]].filter(Boolean).join(" ").slice(0, 300);
+    picked.push(chunk);
+    used += chunk.length;
+    skipUntil = i + 1;
+  }
+  return (picked.length ? picked.join(" | ") : lines.join(" ")).slice(0, limit);
+}
+
+export function fetchPage(url: string): Promise<string | null> {
+  const now = Date.now();
+  const cached = pageCache.get(url);
+  if (cached && cached.expires > now) return cached.value;
+  const value = (async () => {
+    const apiKey = process.env.TAVILY_API_KEY;
+    if (!apiKey) return null;
+    try {
+      const response = await fetch(extractEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ urls: [url], extract_depth: "basic" }),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as { results?: Array<{ raw_content?: string }> };
+      const raw = data.results?.[0]?.raw_content;
+      return raw ? pickExcerpt(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+  pageCache.set(url, { expires: now + 30 * 60_000, value });
+  value.then((v) => {
+    if (v === null) pageCache.delete(url);
+  });
+  return value;
+}

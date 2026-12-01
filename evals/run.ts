@@ -15,6 +15,7 @@ const { assessTiming } = await import("../src/agent/timing.js");
 const { buildVerdict } = await import("../src/agent/verdict.js");
 const { runSearch } = await import("../src/agent/searchTool.js");
 const { officialScore } = await import("../src/sources.js");
+const { pickExcerpt } = await import("../src/tools/search.js");
 
 type Case = { name: string; run: () => boolean | Promise<boolean> };
 const cases: Case[] = [];
@@ -224,6 +225,35 @@ test("official: a subject's own site ranks first in search results", async () =>
   return out.results[0].url === "https://zorbex.io/pricing" && out.results[0].official && !out.results[1].official;
 });
 test("official: a page that only mentions the subject in its path is not official", () => officialScore("https://calc.example/pricing-calculator/zorbex", ["zorbex"]) === 0);
+
+test("official page: the excerpt keeps price lines and drops navigation noise", () => {
+  const raw = ["Home", "Products", "Docs", "Basic plan", "Starts at $6 per month", "0.1 CPU and 256 MB", "Contact sales", "Careers", "Press"].join("\n");
+  const out = pickExcerpt(raw);
+  return out.includes("$6 per month") && !out.includes("Careers") && out.length <= 1800;
+});
+test("official page: only a subject's own pricing page is fetched and its text reaches the model", async () => {
+  const registry = new Map<string, Src>();
+  const fake = async () => ({
+    hits: [
+      { title: "Review", url: "https://reviewsite.example/zorbex-pricing", content: "third party", publishedDate: null },
+      { title: "Zorbex Pricing", url: "https://zorbex.io/pricing", content: "short snippet", publishedDate: null },
+    ],
+    retrievedAt: "",
+    cached: false,
+  });
+  const fetched: string[] = [];
+  const pageFetch = async (url: string) => { fetched.push(url); return "Zorbex Basic costs $6 per month"; };
+  const out = await runSearch(registry, { query: "Zorbex pricing" }, fake as never, undefined, pageFetch);
+  const official = out.results.find((r) => r.url === "https://zorbex.io/pricing")!;
+  const other = out.results.find((r) => r.url.includes("reviewsite"))!;
+  return fetched.length === 1 && fetched[0] === "https://zorbex.io/pricing" && official.snippet.includes("$6 per month") && other.snippet === "third party";
+});
+test("official page: a failed page fetch falls back to the search snippet", async () => {
+  const registry = new Map<string, Src>();
+  const fake = async () => ({ hits: [{ title: "Zorbex Pricing", url: "https://zorbex.io/pricing", content: "short snippet", publishedDate: null }], retrievedAt: "", cached: false });
+  const out = await runSearch(registry, { query: "Zorbex pricing" }, fake as never, undefined, async () => null);
+  return out.results[0].snippet === "short snippet";
+});
 
 const concepts: Record<string, number> = { database: 0, hosts: 0, supabase: 0, neon: 0, affordable: 1, cheap: 1, price: 1, docker: 2 };
 const fakeEmbed = async (text: string) => {

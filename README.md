@@ -36,8 +36,11 @@ This adds three demo conversations (CRM shortlist on the last Monday, Postgres h
 ```
 npm run typecheck
 npm run eval
+npm run eval:live
 ```
 
-`npm run eval` runs 47 offline cases (date parsing, the four comparison states, change timing, claim-level citation checks, source ids under parallel search, official-source preference, retrieval, job queue). No API keys needed.
+`npm run eval` runs 59 offline cases (dates, the four comparison states, change timing, citation checks, source ids under parallel search, official-source reading, retrieval, job queue). No API keys needed.
+
+`npm run eval:live` needs the server running (`npm run dev` in another terminal) and `npm run seed` done first. It asks the real model 11 questions and writes `evals/LAST_RUN.md` with answer time, model calls, searches and citation checks.
 
 See `DESIGN.md` for how it works and why.

@@ -1,46 +1,36 @@
 # Chronos: design
 
-Chronos is a chat agent with one external tool, web search. It remembers earlier conversations by date, so it can answer questions such as "Last Tuesday I asked about Postgres hosting. Has any pricing changed since?" without guessing.
+A chat agent with one tool, web search, that remembers past conversations by date. It answers questions like "Last Tuesday I asked about Postgres hosting. Has pricing changed since?" by recalling what it said then, checking what is true now, and reporting only what the evidence supports.
 
 ## How it works
 
-1. **One agent loop.** A single Gemini call loop (Vercel AI SDK `streamText`, up to 5 steps) with `web_search` (Tavily) as the only external tool. There is no planner and no multi-agent graph: each extra hop adds latency and a place to be wrong. The prompt carries today's date and the user's timezone.
-2. **Memory is plain SQLite.** Every message is stored with a UTC timestamp. Concrete facts the agent stated (price, version, date) are stored as append-only claims. A claim is never edited or deleted, so the history of what was said survives.
-3. **Retrieval before the model call.** The user's message is parsed for dates in their timezone ("last Tuesday", "3 November", "last week"). Retrieval combines the date window, "last conversation" lookups, FTS5 keyword search and embedding search, merged with reciprocal rank fusion. Whole question-and-answer pairs are added until a token budget (default 1500) is full. If nothing was saved for a requested date, the prompt says so explicitly.
-4. **Change detection is code, not prose.** An internal `compare_claim` tool takes a remembered fact, the current value, its source and the date the source says the change took effect. Code returns one of four states: CHANGED (a change confirmed after the earlier answer), UNCHANGED (comparable values match), DIFFERENCE_DETECTED (values differ but a change inside the period is not confirmed: the date is unknown, or earlier than the earlier answer), UNVERIFIED (not enough evidence, or the values are not comparable: other currency, other billing period). The source must pass the same entity and value checks as a citation, and an official site is preferred over a third-party article.
-5. **Slow work is off the request path.** Embedding and claim extraction run from a SQLite job queue with retries, backoff and crash recovery. The reply streams first, and memory is updated afterwards.
-6. **Dated searches.** Searches for "what is new" use a `since` date, results are flagged if they are dated on or after it, and a release is only reported with such a date.
-7. **Claim-level citation validation.** After the answer, every citation is checked against its own sentence with no extra model call: the leading entity must appear in the source; each number must be stated for that entity in the same sentence; the billing period must not conflict; a source older than the period cannot confirm "announced or launched since"; a non-numeric claim must be discussed by the source. Entity names come from what the agent searched and remembered in the turn, not from a list. Failed citations are removed, the reason is written to the developer log, and the answer says in plain words that it could not confirm that statement. Source ids are assigned in one synchronous step per result, so parallel searches cannot collide; this is tested. The page lists only cited sources, renumbered in order of first use.
-7b. **Memory versus web.** Every value handed to the model is labelled with its origin: earlier conversation (and whether it matched a source at the time) or web search. The prompt requires the answer to say which is which.
-8. **Conversations and profiles.** Chats persist and can be reopened. A profile name (header `x-profile`) separates memory per person. It is a local namespace, not authentication.
+1. **One agent loop.** A single Gemini loop (Vercel AI SDK, at most 5 steps) with `web_search` (Tavily) as the only external tool. No planner, no sub-agents: each extra hop costs latency and adds a place to be wrong.
+2. **Dated memory in SQLite.** Every message is stored with a timestamp. Concrete facts the agent stated (prices, versions, dates) become append-only claims, tagged as source-matched or merely stated. Nothing is edited, so "what did I say then?" always has an answer.
+3. **Retrieval before the model call.** Dates in the question ("last Tuesday", "3 November") are resolved in the user's timezone. Date window, keyword (FTS5) and embedding search are merged by rank fusion and packed into a token budget. If nothing exists for a date, the prompt says so.
+4. **Change detection is code.** An internal `compare_claim` tool returns one of four states: CHANGED (a change confirmed after the earlier answer), UNCHANGED, DIFFERENCE_DETECTED (values differ, effective date unknown or earlier than the earlier answer), UNVERIFIED. If another source still lists the old value, the sources are reported as conflicting.
+5. **Evidence quality.** Official pages are ranked first, and the top official pricing or docs page is read in full inside the search step, not just its snippet. Each citation is checked against its own sentence (entity, value for that entity, billing period, source date). Failed citations are dropped and the answer says plainly that it could not confirm that statement.
+6. **Speed.** Streaming, a cached search tool, background embedding and fact extraction from a SQLite job queue, and no search for questions that need none.
+7. **Memory vs web.** Every value the model sees is labelled as coming from the earlier conversation or from a web source, and the answer says which.
 
-## Why these choices
+## Rejected
 
-- Speed: one model, low thinking level, a cached search tool, streamed output, and background memory writes.
-- Correctness: dates are resolved deterministically, verdicts come from code, and the answer is grounded in dated records.
-- Memory is context, not instructions: past messages are fenced in the prompt and labelled as what was said at the time, not confirmed truth.
+- A vector database or graph store: SQLite with FTS5 and stored vectors is enough for one user's history and needs no extra service.
+- Letting the model rewrite memory: updates can silently lose history.
+- Letting the model judge "changed or not": it says "unchanged" when it found nothing.
+- Planner and sub-agents, and a second model call to rerank results: more latency, little gain here.
 
-## What I rejected
+## Measured
 
-- **A vector database or graph store.** For one user's chat history SQLite with FTS5 and stored vectors is enough, and it needs no extra service.
-- **Letting the model rewrite memory.** An update/delete step can silently lose information. Append-only claims keep history and make "what changed" answerable.
-- **Having the model judge "changed or not".** It tends to say "unchanged" when it found nothing. The comparison is code with an explicit UNVERIFIED state.
-- **A planner or sub-agents.** More latency and failure modes for a one-tool agent.
-- **Reranking search results with a second model call.** Not worth the latency here.
+`npm run eval` runs offline cases for dates, comparison, citations, retrieval and the queue. `npm run eval:live` runs the real model and search and writes `evals/LAST_RUN.md` with answer time, model calls, searches, citation validity and run-to-run consistency.
 
-## Limits (honest)
+## Limits
 
-- The embedding similarity threshold (0.6) is a starting value and is not tuned on real data.
-- `npm run eval` is offline and deterministic (dates, comparison, retrieval, queue, citations). It does not measure answer quality against a live model.
-- The citation check is a text heuristic. It can be fooled by a comparison article that names both entities in one sentence, and it misses a source that names the right entity but states something different without numbers.
-- Verifying each part of an earlier answer, and separating releases from LTS and end of life, is enforced by prompt rules, not code.
-- Claim extraction relies on the model, then checks that each value appears in the answer and, where possible, in the cited snippet.
-- Free-tier Gemini limits can slow or block replies under load.
+- Similarity threshold (0.6) is untuned. Citation checks are text heuristics; a comparison article naming two products in one sentence can pass.
+- Free-tier Gemini limits can slow replies. Search results vary by query, so identical questions can still return different sources.
 
 ## With another week
 
-- A live eval set (about 50 prompts) scored on recall, verdict correctness and latency, used to tune the similarity threshold and the token budget.
-- Entity-level matching so "Neon Launch" and "Neon plan" are the same subject across turns.
-- Source-quality weighting (official pricing pages first) and fetching the page, not just the snippet, for price claims.
-- Scheduled re-checks: "tell me if this changes".
-- Real authentication for profiles, and a streaming-friendly markdown renderer.
+- A larger live eval (about 50 prompts) to tune the threshold and token budget.
+- Entity matching so "Neon Launch" and "Neon plan" are one subject.
+- A fixed official-source check per subject for stable answers.
+- Scheduled re-checks ("tell me if this changes") and real login for profiles.

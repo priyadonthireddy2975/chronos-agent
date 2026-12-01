@@ -333,7 +333,10 @@ async function ask(id, text) {
       }
     }
   } catch (error) {
-    errorText = "Error: " + (error && error.message ? error.message : "request failed");
+    const message = error && error.message ? error.message : "request failed";
+    errorText = /failed to fetch|networkerror|load failed/i.test(message)
+      ? "Cannot reach the Chronos server. Check that npm run dev is still running in your terminal, then try again."
+      : "Error: " + message;
   }
 
   streams.delete(id);
