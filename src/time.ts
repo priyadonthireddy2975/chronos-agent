@@ -66,7 +66,7 @@ function windowOf(start: Ymd, end: Ymd, tz: string, text?: string): DateWindow {
   const from = new Date(startOfLocalDay(start, tz)).toISOString();
   const to = new Date(startOfLocalDay(addDays(end, 1), tz) - 1).toISOString();
   const name = compare(start, end) === 0 ? label(start) : `${label(start)} to ${label(end)}`;
-  return { label: text ? `${text} (${name})` : name, from, to };
+  return { label: text ? `${text.replace(/^(on|at|in)\s+/i, "")} (${name})` : name, from, to };
 }
 
 export function localToday(now: Date, tz: string): Ymd {

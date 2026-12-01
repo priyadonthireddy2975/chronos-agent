@@ -121,7 +121,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
   const claims: ClaimRow[] = [];
   for (const c of [...claimMap.values()].sort((a, b) => a.said_at.localeCompare(b.said_at))) {
     const source = c.source_url ? ` source: ${c.source_url};` : "";
-    const line = `- [#${c.id}] ${formatLocal(c.said_at, timezone).slice(0, 10)}: ${c.subject} | ${c.attribute} = ${c.value} (${source} ${c.evidence === "supported" ? "matched its source text" : "stated, not verified against a source"})`;
+    const line = `- (fact ${c.id}) ${formatLocal(c.said_at, timezone).slice(0, 10)}: ${c.subject} | ${c.attribute} = ${c.value} (${source} ${c.evidence === "supported" ? "matched its source text" : "stated, not verified against a source"})`;
     if (used + tokensOf(line) > budget) break;
     used += tokensOf(line);
     claimLines.push(line);

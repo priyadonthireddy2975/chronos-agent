@@ -5,6 +5,7 @@ export type SearchParams = {
   topic?: "general" | "news" | "finance";
   timeRange?: "day" | "week" | "month" | "year";
   domains?: string[];
+  since?: string;
 };
 
 export type SearchHit = {
@@ -35,6 +36,7 @@ function keyOf(params: SearchParams) {
     t: params.topic ?? "general",
     r: params.timeRange ?? null,
     d: [...(params.domains ?? [])].sort(),
+    s: params.since ?? null,
   });
 }
 
@@ -50,6 +52,7 @@ async function fetchTavily(params: SearchParams): Promise<SearchOutcome> {
     include_answer: false,
   };
   if (params.timeRange) body.time_range = params.timeRange;
+  if (params.since && /^\d{4}-\d{2}-\d{2}$/.test(params.since)) body.start_date = params.since;
   if (params.domains?.length) {
     body.include_domains = params.domains;
     body.include_domains_mode = "prefer";

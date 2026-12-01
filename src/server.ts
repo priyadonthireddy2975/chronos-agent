@@ -10,6 +10,7 @@ import { addTurn, addTurnWithJobs, conversationTurns, listConversations, recentT
 import { buildMemoryPack } from "./memory/retrieve.js";
 import { safeTimezone } from "./time.js";
 import { startWorker } from "./jobs/worker.js";
+import { auditCitations, citedIds } from "./citations.js";
 
 const idPattern = /^[A-Za-z0-9_-]{8,80}$/;
 const profilePattern = /^[a-z0-9_-]{1,40}$/;
@@ -67,10 +68,13 @@ app.post("/api/chat", async (request, reply) => {
 
   let answer = "";
   let failed = false;
+  let windowStart: Date | null = null;
+  const known = new Set<string>();
   const registry = new Map<string, Source>();
 
   try {
     const memory = await buildMemoryPack({ userId, conversationId, text: message, now, timezone });
+    windowStart = memory.windows.map((w) => new Date(w.from)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     addTurn(userId, conversationId, "user", message, null, now.toISOString());
 
     if (process.env.DEBUG_MEMORY) {
@@ -88,7 +92,7 @@ app.post("/api/chat", async (request, reply) => {
       content: t.content,
     }));
 
-    const result = runAgent({ messages: history, registry, memory: memory.text, now, timezone, userId });
+    const result = runAgent({ messages: history, registry, memory: memory.text, now, timezone, userId, known });
 
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
@@ -116,7 +120,13 @@ app.post("/api/chat", async (request, reply) => {
   }
 
   if (!failed && answer) {
-    const sources = [...registry.values()];
+    const all = [...registry.values()];
+    const audited = auditCitations(answer, all, { sinceDate: windowStart, now, known: [...known] });
+    for (const r of audited.rejections) console.log(`citation rejected [${r.id}]: ${r.reason} | ${r.segment.slice(0, 120)}`);
+    answer = audited.text;
+    send({ type: "final", text: answer });
+    const cited = citedIds(answer);
+    const sources = all.filter((s) => cited.has(s.id));
     const saidAt = new Date().toISOString();
     addTurnWithJobs(
       userId,
@@ -126,8 +136,8 @@ app.post("/api/chat", async (request, reply) => {
       sources.length ? JSON.stringify(sources.map(publicSource)) : null,
       saidAt,
       (turnId) =>
-        sources.length
-          ? [{ type: "extract_claims", payload: { userId, turnId, saidAt, question: message, answer, sources } }]
+        all.length
+          ? [{ type: "extract_claims", payload: { userId, turnId, saidAt, question: message, answer, sources: all } }]
           : [],
     );
     send({ type: "sources", sources: sources.map(publicSource) });

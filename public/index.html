@@ -108,6 +108,55 @@ function addSources(bubble, sources) {
   bubble.appendChild(box);
 }
 
+
+function inline(parent, text) {
+  text.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (part) {
+      parent.appendChild(document.createTextNode(part));
+    }
+  });
+}
+
+function renumber(text, sources) {
+  const used = [];
+  text.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, ids) => {
+    ids.split(",").forEach((x) => { const n = Number(x.trim()); if (!used.includes(n)) used.push(n); });
+    return _;
+  });
+  const known = new Map((sources || []).map((src) => [src.id, src]));
+  const order = used.filter((n) => known.has(n));
+  const map = new Map(order.map((n, i) => [n, i + 1]));
+  const out = text.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (m, ids) => {
+    const mapped = ids.split(",").map((x) => map.get(Number(x.trim()))).filter(Boolean);
+    return mapped.length ? "[" + mapped.join(", ") + "]" : "";
+  });
+  return { text: out, sources: order.map((n) => ({ ...known.get(n), id: map.get(n) })) };
+}
+
+function renderAnswer(bubble, rawText, rawSources) {
+  const { text, sources } = renumber(rawText, rawSources);
+  bubble.textContent = "";
+  bubble.style.whiteSpace = "normal";
+  let list = null;
+  text.split("\n").forEach((line) => {
+    const item = line.match(/^\s*[*-]\s+(.*)$/);
+    if (item) {
+      if (!list) { list = document.createElement("ul"); list.style.margin = "4px 0"; list.style.paddingLeft = "20px"; bubble.appendChild(list); }
+      const li = document.createElement("li");
+      inline(li, item[1]);
+      list.appendChild(li);
+    } else {
+      list = null;
+      if (line.trim()) { const p = document.createElement("p"); p.style.margin = "4px 0"; inline(p, line); bubble.appendChild(p); }
+    }
+  });
+  addSources(bubble, sources);
+}
+
 function showEmpty() {
   log.textContent = "";
   const empty = document.createElement("div");
@@ -127,7 +176,7 @@ async function loadConversation(id) {
     if (!data.messages.length) { showEmpty(); } else {
       data.messages.forEach((m) => {
         const bubble = addMessage(m.role, m.content);
-        if (m.role === "assistant") addSources(bubble, m.sources);
+        if (m.role === "assistant") renderAnswer(bubble, m.content, m.sources);
       });
     }
   } catch {
@@ -215,8 +264,10 @@ form.addEventListener("submit", async (event) => {
           log.scrollTop = log.scrollHeight;
         } else if (event.type === "status") {
           statusEl.textContent = event.text;
+        } else if (event.type === "final") {
+          answer = event.text;
         } else if (event.type === "sources") {
-          addSources(bubble, event.sources);
+          renderAnswer(bubble, answer, event.sources);
         } else if (event.type === "error") {
           bubble.textContent = "Error: " + event.message;
         }

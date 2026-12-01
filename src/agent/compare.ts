@@ -1,10 +1,10 @@
 import * as chrono from "chrono-node";
 
-export type Status = "CHANGED" | "UNCHANGED" | "UNVERIFIED" | "REVIEW";
+export type Outcome = "same" | "different" | "uncomparable" | "insufficient";
 export type Kind = "price" | "version" | "date" | "number" | "text";
 
 export type CompareResult = {
-  status: Status;
+  outcome: Outcome;
   kind: Kind;
   reason: string;
   supported: boolean;
@@ -99,14 +99,14 @@ function pct(from: number, to: number) {
 
 export function compareValues(oldValue: string, newValue: string | null, evidence: string | null): CompareResult {
   if (!newValue || !newValue.trim()) {
-    return { status: "UNVERIFIED", kind: "text", reason: "No current value was found, so nothing can be confirmed.", supported: false };
+    return { outcome: "insufficient", kind: "text", reason: "No current value was found, so nothing can be confirmed.", supported: false };
   }
   if (!evidence || !evidence.trim()) {
-    return { status: "UNVERIFIED", kind: "text", reason: "No current source was cited for the new value.", supported: false };
+    return { outcome: "insufficient", kind: "text", reason: "No current source was cited for the new value.", supported: false };
   }
   if (!supportsValue(newValue, evidence)) {
     return {
-      status: "UNVERIFIED",
+      outcome: "insufficient",
       kind: "text",
       reason: "The new value does not appear in the text of the cited source, so it is not accepted as evidence.",
       supported: false,
@@ -119,15 +119,15 @@ export function compareValues(oldValue: string, newValue: string | null, evidenc
     const kind: Kind = "price";
     const sameCurrency = oldPrice.currency === newPrice.currency || oldPrice.currency === "ANY" || newPrice.currency === "ANY";
     if (!sameCurrency) {
-      return { status: "REVIEW", kind, reason: `Currencies differ (${oldPrice.currency} vs ${newPrice.currency}), so a direct comparison is not safe.`, supported: true };
+      return { outcome: "uncomparable", kind, reason: `Currencies differ (${oldPrice.currency} vs ${newPrice.currency}), so a direct comparison is not safe.`, supported: true };
     }
     if (oldPrice.period && newPrice.period && oldPrice.period !== newPrice.period) {
-      return { status: "UNVERIFIED", kind, reason: `Billing periods differ (${oldPrice.period} vs ${newPrice.period}), so the prices are not comparable as stated.`, supported: true };
+      return { outcome: "uncomparable", kind, reason: `Billing periods differ (${oldPrice.period} vs ${newPrice.period}), so the prices are not comparable as stated.`, supported: true };
     }
     if (oldPrice.amount === newPrice.amount) {
-      return { status: "UNCHANGED", kind, reason: "Same price as when it was stated and in the current source. This does not show whether it changed in between.", supported: true };
+      return { outcome: "same", kind, reason: "Same price as when it was stated and in the current source. This does not show whether it changed in between.", supported: true };
     }
-    return { status: "CHANGED", kind, reason: `Price moved from ${oldPrice.amount} to ${newPrice.amount}${pct(oldPrice.amount, newPrice.amount)}.`, supported: true };
+    return { outcome: "different", kind, reason: `Price moved from ${oldPrice.amount} to ${newPrice.amount}${pct(oldPrice.amount, newPrice.amount)}.`, supported: true };
   }
 
   const oldVersion = parseVersion(oldValue);
@@ -135,38 +135,38 @@ export function compareValues(oldValue: string, newValue: string | null, evidenc
   if (oldVersion && newVersion) {
     const diff = compareVersions(newVersion, oldVersion);
     if (diff === 0) {
-      return { status: "UNCHANGED", kind: "version", reason: "Same version as when it was stated.", supported: true };
+      return { outcome: "same", kind: "version", reason: "Same version as when it was stated.", supported: true };
     }
-    return { status: "CHANGED", kind: "version", reason: `Version moved from ${oldVersion.join(".")} to ${newVersion.join(".")} (${diff > 0 ? "newer" : "older"}).`, supported: true };
+    return { outcome: "different", kind: "version", reason: `Version moved from ${oldVersion.join(".")} to ${newVersion.join(".")} (${diff > 0 ? "newer" : "older"}).`, supported: true };
   }
 
   const oldDate = parseDate(oldValue);
   const newDate = parseDate(newValue);
   if (oldDate && newDate) {
     if (oldDate === newDate) {
-      return { status: "UNCHANGED", kind: "date", reason: "Same date as when it was stated.", supported: true };
+      return { outcome: "same", kind: "date", reason: "Same date as when it was stated.", supported: true };
     }
-    return { status: "CHANGED", kind: "date", reason: `Date moved from ${oldDate} to ${newDate}.`, supported: true };
+    return { outcome: "different", kind: "date", reason: `Date moved from ${oldDate} to ${newDate}.`, supported: true };
   }
 
   const oldNumber = parseNumber(oldValue);
   const newNumber = parseNumber(newValue);
   if (oldNumber !== null && newNumber !== null) {
     if (oldNumber === newNumber) {
-      return { status: "UNCHANGED", kind: "number", reason: "Same figure as when it was stated.", supported: true };
+      return { outcome: "same", kind: "number", reason: "Same figure as when it was stated.", supported: true };
     }
-    return { status: "CHANGED", kind: "number", reason: `Figure moved from ${oldNumber} to ${newNumber}${pct(oldNumber, newNumber)}.`, supported: true };
+    return { outcome: "different", kind: "number", reason: `Figure moved from ${oldNumber} to ${newNumber}${pct(oldNumber, newNumber)}.`, supported: true };
   }
 
   const a = tokens(oldValue).join(" ");
   const b = tokens(newValue).join(" ");
   if (a && a === b) {
-    return { status: "UNCHANGED", kind: "text", reason: "Same wording as when it was stated.", supported: true };
+    return { outcome: "same", kind: "text", reason: "Same wording as when it was stated.", supported: true };
   }
   return {
-    status: "REVIEW",
+    outcome: "different",
     kind: "text",
-    reason: "These are descriptions that cannot be compared mechanically. Judge from the cited source text and say it is your judgment.",
+    reason: "The wording differs and cannot be compared mechanically. Check the source text before saying the facts differ.",
     supported: true,
   };
 }
