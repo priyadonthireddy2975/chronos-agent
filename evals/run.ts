@@ -94,6 +94,14 @@ test("verdict: unverified earlier values are labelled as such", () =>
 
 test("timing: effective date after the earlier answer is within the period", () => assessTiming(recordedAt, "1 December 2026", tuesday).state === "within_period");
 test("timing: effective date before the earlier answer is before the period", () => assessTiming(recordedAt, "1 October 2026", tuesday).state === "before_period");
+test("timing: a month-only date overlapping the earlier answer stays unknown", () => assessTiming(recordedAt, "November 2026", tuesday).state === "unknown");
+test("timing: a month entirely before the earlier answer is before the period", () => assessTiming(recordedAt, "August 2025", tuesday).state === "before_period" && assessTiming(recordedAt, "October 2026", tuesday).state === "before_period");
+test("timing: a month-only date after the earlier answer is within the period", () => assessTiming(recordedAt, "December 2026", tuesday).state === "within_period");
+test("timing: a day inside the earlier answer's own date counts as within the period", () => assessTiming(recordedAt, "24 November 2026", tuesday).state === "within_period");
+test("verdict: a month-only effective date that overlaps stays DIFFERENCE_DETECTED without claiming outdated", () => {
+  const v = verdict(claim("Quillfin Basic", "$15 per month"), "$18 per month", 1, "November 2026", [quillfinPage]);
+  return v.status === "DIFFERENCE_DETECTED" && !v.reason.includes("already outdated") && v.reason.includes("unclear");
+});
 test("timing: no effective date stays unknown", () => assessTiming(recordedAt, null, tuesday).state === "unknown");
 test("timing: a future effective date is not a change that has happened", () => assessTiming(recordedAt, "1 March 2027", new Date("2026-12-01T09:00:00Z")).state === "unknown");
 
