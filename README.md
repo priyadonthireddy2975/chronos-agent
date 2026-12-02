@@ -27,9 +27,9 @@ npm run seed
 
 This adds three demo conversations (CRM shortlist on the last Monday, Postgres hosting on the last Tuesday, Node version on 3 Nov). Then ask in a new chat:
 
-- "On Monday we shortlisted 5 CRM tools for a 20-person sales team. Has any of them changed pricing or shipped something big since?"
-- "What did I ask you on 3 November? Is your answer still correct today?"
-- "Last Tuesday I asked you about Postgres hosting. Has any pricing changed since then?"
+- "A few days ago we shortlisted five CRM tools for a small sales team. Did any of them change pricing or release a major feature since then?"
+- "What did I ask you on 3 November, and does your answer still hold today?"
+- "On Tuesday of last week I asked about managed Postgres hosting. Have any of those prices moved since?"
 
 ## Checks
 
@@ -39,8 +39,12 @@ npm run eval
 npm run eval:live
 ```
 
-`npm run eval` runs 59 offline cases (dates, the four comparison states, change timing, citation checks, source ids under parallel search, official-source reading, retrieval, job queue). No API keys needed.
+`npm run eval` runs 143 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, malicious pages, and restart persistence. No API keys needed.
 
-`npm run eval:live` needs the server running (`npm run dev` in another terminal) and `npm run seed` done first. It asks the real model 11 questions and writes `evals/LAST_RUN.md` with answer time, model calls, searches and citation checks.
+`npm run bench` compares the search layer before and after the latest changes with a simulated provider and writes `evals/LAST_BENCH.md`.
+
+`npm run eval:live` needs the server running (`npm run dev` in another terminal) and `npm run seed` done first. It asks the real model 11 questions and writes `evals/LAST_RUN.md` with time to first word, answer time, model calls, search and cache counts, tokens, estimated cost and citation checks.
+
+Limits (search budget, concurrency, deadlines, cache lifetimes) and cost rates are set in `.env`; see `.env.example`.
 
 See `DESIGN.md` for how it works and why.

@@ -6,7 +6,22 @@ const base = process.env.EVAL_URL ?? "http://localhost:3000";
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 type Source = { id: number; title: string; url: string };
-type Metrics = { firstTokenMs: number | null; totalMs: number; steps: number; searches: number; compares: number };
+type Metrics = {
+  firstTokenMs: number | null;
+  totalMs: number;
+  steps: number;
+  searches: number;
+  compares: number;
+  inputTokens: number;
+  outputTokens: number;
+  upstreamSearches: number;
+  cacheHits: number;
+  deduped: number;
+  extracts: number;
+  searchFailures: number;
+  quarantined: number;
+  estCostUsd: number;
+};
 type Run = { text: string; sources: Source[]; metrics: Metrics | null; error: string | null };
 
 async function ask(message: string, conversationId: string): Promise<Run> {
@@ -85,7 +100,7 @@ const cases: Case[] = [
   },
   {
     name: "change detection: CRM shortlist",
-    messages: ["On Monday we shortlisted 5 CRM tools for a 20-person sales team. Has any of them changed pricing or shipped something big since?"],
+    messages: ["A few days ago we shortlisted five CRM tools for a small sales team. Did any of them change pricing or release a major feature since then?"],
     check: ([r]) => [
       ...["hubspot", "pipedrive", "zoho", "salesforce", "freshsales"].filter((n) => !has(r.text, new RegExp(n, "i"))).map((n) => `missing ${n}`),
       ...((r.metrics?.searches ?? 0) >= 1 ? [] : ["did not search"]),
@@ -96,7 +111,7 @@ const cases: Case[] = [
   },
   {
     name: "change detection: Postgres hosting since last Tuesday",
-    messages: ["Last Tuesday I asked you about Postgres hosting. Has any pricing changed since then?"],
+    messages: ["On Tuesday of last week I asked about managed Postgres hosting. Have any of those prices moved since?"],
     check: ([r]) => [
       ...["neon", "supabase", "render"].filter((n) => !has(r.text, new RegExp(n, "i"))).map((n) => `missing ${n}`),
       ...(has(r.text, /no (pricing )?changes? (has|have) (occurred|happened)|nothing has changed/i) ? ["claims nothing changed without proof"] : []),
@@ -106,7 +121,7 @@ const cases: Case[] = [
   },
   {
     name: "change detection: Node.js answer from 3 November",
-    messages: ["What did I ask you on 3 November? Is your answer still correct today?"],
+    messages: ["What did I ask you on 3 November, and does your answer still hold today?"],
     check: ([r]) => [
       ...(has(r.text, /\blts\b/i) ? [] : ["does not discuss LTS"]),
       ...(has(r.text, /end of life|end-of-life|\beol\b/i) ? [] : ["does not discuss end of life"]),
@@ -150,6 +165,11 @@ const totals: number[] = [];
 const firsts: number[] = [];
 const stepCounts: number[] = [];
 const searchCounts: number[] = [];
+const inTokens: number[] = [];
+const outTokens: number[] = [];
+const costs: number[] = [];
+const cacheHitCounts: number[] = [];
+const upstreamCounts: number[] = [];
 let failed = 0;
 
 for (const c of cases) {
@@ -167,6 +187,11 @@ for (const c of cases) {
       if (r.metrics.firstTokenMs !== null) firsts.push(r.metrics.firstTokenMs);
       stepCounts.push(r.metrics.steps);
       searchCounts.push(r.metrics.searches);
+      inTokens.push(r.metrics.inputTokens ?? 0);
+      outTokens.push(r.metrics.outputTokens ?? 0);
+      costs.push(r.metrics.estCostUsd ?? 0);
+      cacheHitCounts.push(r.metrics.cacheHits ?? 0);
+      upstreamCounts.push(r.metrics.upstreamSearches ?? 0);
     }
   }
   const m = last.metrics;
@@ -176,7 +201,7 @@ for (const c of cases) {
 
 const priceSets: Array<Set<string>> = [];
 for (let i = 0; i < 3; i++) {
-  const run = await ask("Last Tuesday I asked you about Postgres hosting. Has any pricing changed since then?", id());
+  const run = await ask("On Tuesday of last week I asked about managed Postgres hosting. Have any of those prices moved since?", id());
   priceSets.push(new Set(run.text.match(/\$\d[\d.,]*/g) ?? []));
 }
 const pairs = [jaccard(priceSets[0], priceSets[1]), jaccard(priceSets[0], priceSets[2]), jaccard(priceSets[1], priceSets[2])];
@@ -191,7 +216,9 @@ const summary = [
   `Cases: ${cases.length + 1}, passed: ${cases.length + 1 - failed}`,
   `Time to first word: median ${(percentile(firsts, 50) / 1000).toFixed(1)}s, p90 ${(percentile(firsts, 90) / 1000).toFixed(1)}s`,
   `Total answer time: median ${(percentile(totals, 50) / 1000).toFixed(1)}s, p90 ${(percentile(totals, 90) / 1000).toFixed(1)}s`,
-  `Average model calls per answer: ${mean(stepCounts).toFixed(1)}, searches per answer: ${mean(searchCounts).toFixed(1)}`,
+  `Average model calls per answer: ${mean(stepCounts).toFixed(1)}, search requests per answer: ${mean(searchCounts).toFixed(1)}, provider calls per answer: ${mean(upstreamCounts).toFixed(1)}, cache hits per answer: ${mean(cacheHitCounts).toFixed(1)}`,
+  `Tokens per answer: ${mean(inTokens).toFixed(0)} in, ${mean(outTokens).toFixed(0)} out`,
+  `Estimated cost per answer: $${mean(costs).toFixed(4)} (rates from .env, an estimate and not billing data)`,
 ];
 console.log("\n" + summary.join("\n"));
 

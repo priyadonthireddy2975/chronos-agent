@@ -11,6 +11,9 @@ import { buildMemoryPack } from "./memory/retrieve.js";
 import { safeTimezone } from "./time.js";
 import { startWorker } from "./jobs/worker.js";
 import { auditCitations, citedIds, scrubInternal } from "./citations.js";
+import { createSession } from "./search/session.js";
+import { buildMetrics, unverifiedNotice } from "./metrics.js";
+import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
 
 const idPattern = /^[A-Za-z0-9_-]{8,80}$/;
 const profilePattern = /^[a-z0-9_-]{1,40}$/;
@@ -60,8 +63,10 @@ app.post("/api/chat", async (request, reply) => {
   const startedAt = Date.now();
   let firstTokenMs: number | null = null;
   let steps = 0;
-  let searches = 0;
   let compares = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  const session = createSession();
 
   reply.raw.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -75,6 +80,7 @@ app.post("/api/chat", async (request, reply) => {
   let failed = false;
   let windowStart: Date | null = null;
   const known = new Set<string>();
+  let memoryUrls: string[] = [];
   const registry = new Map<string, Source>();
 
   try {
@@ -97,7 +103,9 @@ app.post("/api/chat", async (request, reply) => {
       content: t.content,
     }));
 
-    const result = runAgent({ messages: history, registry, memory: memory.text, now, timezone, userId, known });
+    const memoryText = neutralizeMarkers(memory.text);
+    memoryUrls = memoryText.match(/https?:\/\/[^\s)\]]+/g) ?? [];
+    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, userId, known, session });
 
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
@@ -106,9 +114,10 @@ app.post("/api/chat", async (request, reply) => {
         send({ type: "delta", text: part.text });
       } else if (part.type === "finish-step") {
         steps++;
+        inputTokens += part.usage?.inputTokens ?? 0;
+        outputTokens += part.usage?.outputTokens ?? 0;
       } else if (part.type === "tool-call") {
-        if (part.toolName === "web_search") searches++;
-        else compares++;
+        if (part.toolName !== "web_search") compares++;
         if (part.toolName === "web_search") {
           const input = part.input as { query?: string };
           send({ type: "status", text: `Searching: ${input.query ?? ""}` });
@@ -133,7 +142,11 @@ app.post("/api/chat", async (request, reply) => {
     const all = [...registry.values()];
     const audited = auditCitations(scrubInternal(answer), all, { sinceDate: windowStart, now, known: [...known] });
     for (const r of audited.rejections) console.log(`citation rejected [${r.id}]: ${r.reason} | ${r.segment.slice(0, 120)}`);
-    answer = audited.text;
+    const guarded = stripUnknownUrls(audited.text, [...all.map((x) => x.url), ...memoryUrls]);
+    if (guarded.removed) console.log(`removed ${guarded.removed} unknown link(s) from the answer`);
+    answer = guarded.text;
+    const notice = unverifiedNotice(session);
+    if (notice) answer = `${answer}\n\n${notice}`;
     send({ type: "final", text: answer });
     const cited = citedIds(answer);
     const sources = all.filter((s) => cited.has(s.id));
@@ -151,7 +164,7 @@ app.post("/api/chat", async (request, reply) => {
           : [],
     );
     send({ type: "sources", sources: sources.map(publicSource) });
-    const metrics = { firstTokenMs, totalMs: Date.now() - startedAt, steps, searches, compares };
+    const metrics = buildMetrics({ firstTokenMs, totalMs: Date.now() - startedAt, steps, compares, inputTokens, outputTokens, session });
     console.log("metrics:", metrics);
     send({ type: "metrics", ...metrics });
     send({ type: "done" });

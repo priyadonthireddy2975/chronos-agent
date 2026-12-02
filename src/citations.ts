@@ -42,7 +42,8 @@ export function validateClaimSource(segment: string, source: AuditSource, option
     }
   }
 
-  const pageAbout = entities.length > 0 && entities.some((e) => head.includes(e));
+  const lead = entities[0];
+  const pageAbout = lead !== undefined && head.includes(lead);
   const numbers = numbersOf(segment);
   if (numbers.length && dims.entity) {
     const wanted = periodsOf(segment);
@@ -53,7 +54,7 @@ export function validateClaimSource(segment: string, source: AuditSource, option
       for (const idx of occurrences(haystack, n)) {
         found = true;
         const entityContext = clause(haystack, idx, n.length, 70, 15);
-        const near = entities.length === 0 || pageAbout || entities.some((e) => entityContext.includes(e));
+        const near = entities.length === 0 || pageAbout || entityContext.includes(lead);
         if (!near) continue;
         bound = true;
         if (periodsCompatible(wanted, periodsOf(clause(haystack, idx, n.length, 40, 45)))) billing = true;
@@ -128,6 +129,7 @@ export function auditCitations(text: string, sources: AuditSource[], context: { 
 
 export function scrubInternal(text: string) {
   return text
+    .replace(/\s*\[#\d+(?:\s*,\s*#?\d+)*\]/g, "")
     .replace(/\s*\((?:fact|claim)s?\s+#?\d+(?:\s*(?:,|and)\s*#?\d+)*\)/gi, "")
     .replace(/\b(?:fact|claim)\s+#?\d+\b/gi, "that earlier statement");
 }

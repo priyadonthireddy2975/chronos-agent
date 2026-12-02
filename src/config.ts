@@ -1,5 +1,30 @@
 import "dotenv/config";
 
+type Env = Record<string, string | undefined>;
+
+function num(env: Env, name: string, fallback: number) {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+export function readSearchConfig(env: Env = process.env) {
+  return {
+    maxPerTurn: num(env, "SEARCH_MAX_PER_TURN", 6),
+    maxExtractsPerTurn: num(env, "EXTRACT_MAX_PER_TURN", 2),
+    concurrency: Math.max(1, num(env, "SEARCH_CONCURRENCY", 4)),
+    deadlineMs: num(env, "SEARCH_DEADLINE_MS", 25_000),
+    requestTimeoutMs: num(env, "SEARCH_TIMEOUT_MS", 15_000),
+    extractTimeoutMs: num(env, "EXTRACT_TIMEOUT_MS", 7_000),
+    ttlVolatileMs: num(env, "CACHE_TTL_VOLATILE_SEC", 300) * 1000,
+    ttlStableMs: num(env, "CACHE_TTL_STABLE_SEC", 1800) * 1000,
+    volatileWindowDays: num(env, "CACHE_VOLATILE_WINDOW_DAYS", 14),
+    cacheMaxEntries: num(env, "CACHE_MAX_ENTRIES", 200),
+    maxSteps: Math.max(1, num(env, "AGENT_MAX_STEPS", 5)),
+  };
+}
+
 export const config = {
   port: Number(process.env.PORT ?? 3000),
   model: process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
@@ -11,4 +36,13 @@ export const config = {
   memoryTokenBudget: Number(process.env.MEMORY_TOKEN_BUDGET ?? 1500),
   defaultProfile: process.env.DEFAULT_PROFILE ?? "default",
   hasGeminiKey: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+  search: readSearchConfig(),
+  cost: {
+    inputUsdPerMTok: num(process.env, "COST_INPUT_USD_PER_MTOK", 0.3),
+    outputUsdPerMTok: num(process.env, "COST_OUTPUT_USD_PER_MTOK", 2.5),
+    searchUsd: num(process.env, "COST_SEARCH_USD", 0.008),
+    extractUsd: num(process.env, "COST_EXTRACT_USD", 0.0016),
+  },
 };
+
+export type SearchConfig = ReturnType<typeof readSearchConfig>;
