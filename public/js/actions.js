@@ -22,7 +22,7 @@ export async function copyText(text) {
 
 let ids = 0;
 
-export function createActions({ text, speaker, onRegenerate, onNotice }) {
+export function createActions({ text, speaker, hint, onRegenerate, onNotice }) {
   const id = `reply-${++ids}`;
   const bar = document.createElement("div");
   bar.className = "actions";
@@ -63,7 +63,7 @@ export function createActions({ text, speaker, onRegenerate, onNotice }) {
   talk.addEventListener("click", () => {
     if (speaker.owner === id && speaker.status === "playing") speaker.pause();
     else if (speaker.owner === id && speaker.status === "paused") speaker.resume();
-    else speaker.play(id, text, show);
+    else speaker.play(id, text, show, hint?.() ?? null);
   });
   stop.addEventListener("click", () => speaker.stop());
 

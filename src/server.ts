@@ -15,6 +15,7 @@ import { createSession } from "./search/session.js";
 import { prefetchEvidence } from "./search/prefetch.js";
 import { buildMetrics, unverifiedNotice } from "./metrics.js";
 import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
+import { languageSetting, selectedLanguage } from "./lang.js";
 import { ExtractError, pdfMaxBytes, pdfToText } from "./extract.js";
 import { attachmentLimits, checkAttachments, composeMessage, splitMessage } from "./attachments.js";
 
@@ -26,6 +27,7 @@ const body = z.object({
   attachments: z.array(z.string().min(1)).max(attachmentLimits.maxCount).optional(),
   conversationId: z.string().regex(idPattern),
   timezone: z.string().optional(),
+  language: z.string().regex(languageSetting).optional(),
 });
 
 function profileOf(header: unknown) {
@@ -148,7 +150,7 @@ app.post("/api/chat", async (request, reply) => {
         if (pre.answered > 0) send({ type: "status", text: `Checked ${pre.answered} source${pre.answered === 1 ? "" : "s"} for your earlier answers` });
       }
     }
-    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, userId, known, session, evidence });
+    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, language: selectedLanguage(parsed.data.language), userId, known, session, evidence });
 
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {

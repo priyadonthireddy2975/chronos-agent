@@ -1,3 +1,4 @@
+import { detectLanguage, describeMissing, speechLocale } from "./languages.js";
 import { chunkForSpeech, pickVoice, speakable } from "./speakable.js";
 
 export function createSpeaker(win = window) {
@@ -25,7 +26,7 @@ export function createSpeaker(win = window) {
     session?.notify?.("idle");
   }
 
-  function open(id, onChange) {
+  function open(id, onChange, hint = null) {
     if (!supported) {
       onChange?.("idle", "Reading aloud is not supported in this browser.");
       return null;
@@ -38,25 +39,33 @@ export function createSpeaker(win = window) {
       busy: false,
       ended: false,
       mine: ++run,
-      voice: pickVoice(synth.getVoices(), win.navigator?.language),
+      hint,
+      last: null,
+      missing: [],
     };
     current = session;
 
     const pump = () => {
       if (current !== session || session.mine !== run || session.busy) return;
-      const text = session.queue.shift();
-      if (text === undefined) {
-        if (session.ended) finish(session);
+      const item = session.queue.shift();
+      if (item === undefined) {
+        if (session.ended) finish(session, session.missing.length ? describeMissing(session.missing) : undefined);
         return;
       }
-      session.busy = true;
-      const utterance = new Utterance(text);
-      if (session.voice) {
-        utterance.voice = session.voice;
-        utterance.lang = session.voice.lang;
-      } else {
-        utterance.lang = win.navigator?.language || "en-US";
+      const code = item.code || session.last || "en";
+      const locale = speechLocale(code, win.navigator?.language);
+      const voices = synth.getVoices();
+      const voice = locale && voices.length ? pickVoice(voices, locale) : null;
+      if (!locale || (voices.length && !voice)) {
+        session.missing.push(code);
+        pump();
+        return;
       }
+      session.last = code;
+      session.busy = true;
+      const utterance = new Utterance(item.text);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice ? voice.lang : locale;
       utterance.rate = 1;
       utterance.onend = () => {
         session.busy = false;
@@ -78,9 +87,9 @@ export function createSpeaker(win = window) {
     return {
       feed(markdown) {
         if (current !== session) return false;
-        const chunks = chunkForSpeech(speakable(markdown));
+        const chunks = chunkForSpeech(speakable(markdown), 200, (t) => detectLanguage(t, session.hint).code);
         if (!chunks.length) return false;
-        session.queue.push(...chunks);
+        session.queue.push(...chunks.map((text) => ({ text, code: detectLanguage(text, session.hint).code })));
         pump();
         return true;
       },
@@ -95,7 +104,7 @@ export function createSpeaker(win = window) {
     };
   }
 
-  function play(id, markdown, onChange) {
+  function play(id, markdown, onChange, hint = null) {
     if (!supported) {
       onChange?.("idle", "Reading aloud is not supported in this browser.");
       return false;
@@ -105,7 +114,7 @@ export function createSpeaker(win = window) {
       onChange?.("idle", "There is nothing to read aloud in this reply.");
       return false;
     }
-    const feeder = open(id, onChange);
+    const feeder = open(id, onChange, hint);
     feeder.feed(markdown);
     feeder.end();
     return true;

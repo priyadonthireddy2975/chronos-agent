@@ -30,6 +30,17 @@ Everything else in `.env.example` is optional. Requires Node 20 or newer.
 
 The paperclip in the message box adds PDFs and plain-text files (txt, md, csv, json, code and similar); you can also drag them onto the box. PDF text is extracted on the server; scanned PDFs without a text layer and Word files are refused with a message (save Word files as PDF). Files become the same attachment cards as pasted text, with the same limits. Under each of your messages, Copy copies it and Edit loads it back into the box to send again as a new message.
 
+## Languages
+
+Three languages are supported and tested: English, हिन्दी (Hindi) and తెలుగు (Telugu). The small selector next to the paperclip sets the language for the microphone and read-aloud (Auto or one of the three) and is remembered in your browser. Known limit: now and then the model slips a single word from another script into a reply (seen once in Telugu, with a Bengali word, and more often in Gujarati, which is why it was dropped). `npm run eval:lang` measures it.
+
+- **Replies** follow the language you write in, including mixed Telugu-English or Hindi-English, and switch when you switch. Product names, code and technical terms stay in English. If you ask for a language, you get it.
+- **Microphone**: browsers cannot detect which language is being spoken, so the microphone listens in the language you pick. On Auto it uses your browser's language. Change the selector to dictate in another language.
+- **Read-aloud** picks an installed voice for each sentence by its script (for example te-IN for Telugu). If your system has no voice for a language, that part is skipped with a message instead of being read in the wrong voice. Add voices in your system's speech settings.
+- **Memory and dates** work across languages: questions like "గత వారం" or "पिछले हफ्ते" resolve to the right dates, and search over past chats uses meaning, so a question in Hindi can recall one asked in Telugu.
+
+`npm run eval:lang` (server running, real keys) asks real questions in English, Telugu, Hindi, mixed language and with language switches, and writes `evals/LAST_LANG.md`.
+
 ## Try the memory
 
 ```
@@ -50,7 +61,7 @@ npm run eval
 npm run eval:live
 ```
 
-`npm run eval` runs 200 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
+`npm run eval` runs 220 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
 
 `npm run bench` compares the search layer before and after the latest changes with a simulated provider and writes `evals/LAST_BENCH.md`.
 

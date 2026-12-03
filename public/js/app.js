@@ -40,6 +40,7 @@ autoRead.addEventListener("change", () => {
 
 const composer = createComposer({
   form: document.getElementById("form"),
+  store: { get: (key) => store(key), set: (key, value) => store(key, value) },
   limits: () => limits,
   onSubmit: (payload) => {
     if (streams.has(conversationId)) return;
@@ -130,6 +131,7 @@ function finishAnswer(bubble, text, sources, id) {
   const bar = createActions({
     text: plain,
     speaker,
+    hint: () => composer.hint(),
     onRegenerate: () => {
       if (lastUser && !streams.has(conversationId)) ask(conversationId, lastUser);
     },
@@ -263,7 +265,7 @@ async function ask(id, payload, observer = {}) {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ message: payload.message, attachments: stream.attachments, conversationId: id, timezone }),
+      body: JSON.stringify({ message: payload.message, attachments: stream.attachments, conversationId: id, timezone, language: composer.language() }),
     });
     if (!response.ok) {
       let detail = "";

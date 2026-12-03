@@ -21,7 +21,7 @@ export function speakable(markdown) {
     line = line.replace(/`([^`]*)`/g, "$1");
     line = line.replace(/[*#`~|]+/g, " ");
     line = line.replace(/\s+/g, " ").trim();
-    if (line && !/[.!?:;]$/.test(line)) line += ".";
+    if (line && !/[.!?:;।॥？！。]$/.test(line)) line += ".";
     return line;
   });
   return lines
@@ -33,9 +33,9 @@ export function speakable(markdown) {
     .trim();
 }
 
-export function chunkForSpeech(text, max = 200) {
+export function chunkForSpeech(text, max = 200, keyOf = null) {
   const sentences = String(text ?? "")
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?।॥？！。])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
   const pieces = [];
@@ -56,7 +56,8 @@ export function chunkForSpeech(text, max = 200) {
   const chunks = [];
   for (const piece of pieces) {
     const last = chunks[chunks.length - 1];
-    if (last && last.length + piece.length + 1 <= max) chunks[chunks.length - 1] = `${last} ${piece}`;
+    const sameKind = !keyOf || keyOf(last ?? "") === null || keyOf(piece) === null || keyOf(last ?? "") === keyOf(piece);
+    if (last && sameKind && last.length + piece.length + 1 <= max) chunks[chunks.length - 1] = `${last} ${piece}`;
     else chunks.push(piece);
   }
   return chunks;

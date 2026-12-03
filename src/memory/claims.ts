@@ -46,6 +46,7 @@ export async function extractAndStoreClaims(payload: ExtractPayload) {
     prompt: [
       "Extract the concrete, checkable facts that the ANSWER states (prices, plan limits, versions, release dates, features, names of current office holders).",
       "Only include facts that appear in the ANSWER. Skip opinions, advice and vague statements. Return an empty list if there are none.",
+      "The answer may be in any language. Write subject and attribute in English so they can be searched; keep value exactly as the answer states it.",
       "Use the citation id in square brackets next to the fact as source_id when present.",
       `QUESTION: ${payload.question}`,
       `ANSWER: ${payload.answer}`,

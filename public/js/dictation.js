@@ -16,7 +16,7 @@ export function dictationSupport(win = window) {
   return { ok: true, Ctor };
 }
 
-export function createDictation({ onText, onState, onError, win = window }) {
+export function createDictation({ onText, onState, onError, getLang, win = window }) {
   const support = dictationSupport(win);
   let recognition = null;
   let state = "idle";
@@ -54,7 +54,7 @@ export function createDictation({ onText, onState, onError, win = window }) {
     recognition = instance;
     skip = 0;
     seen = 0;
-    instance.lang = win.navigator?.language || "en-US";
+    instance.lang = getLang?.() || win.navigator?.language || "en-US";
     instance.continuous = true;
     instance.interimResults = true;
     instance.maxAlternatives = 1;

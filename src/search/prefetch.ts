@@ -2,11 +2,14 @@ import { runSearch } from "../agent/searchTool.js";
 import type { ClaimRow } from "../memory/db.js";
 import type { Source } from "../sources.js";
 import type { SearchParams } from "../tools/types.js";
+import { localizedChangeCue } from "../lang.js";
 import { normalizeQuery } from "./normalize.js";
 import type { SearchSession } from "./session.js";
 
-export const changeCue =
+const englishChangeCue =
   /\b(chang(?:e|ed|es|ing)|since|still|updated?|anything new|moved|differs?|different|correct|outdated|up to date|right now|now|today|latest|current(?:ly)?|these days)\b/i;
+
+export const changeCue = { test: (text: string) => englishChangeCue.test(text) || localizedChangeCue(text) };
 
 export type PlannedQuery = { query: string; domains?: string[] };
 

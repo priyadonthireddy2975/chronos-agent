@@ -3,11 +3,13 @@ import { createAttachmentCard } from "./attachment-card.js";
 import { createDictation } from "./dictation.js";
 import { acceptTypes, readFile } from "./files.js";
 import { label, setIcon } from "./icons.js";
+import { AUTO, LANGUAGES, languageByCode, micLocale, normalizeSetting } from "./languages.js";
 
-export function createComposer({ form, onSubmit, limits }) {
+export function createComposer({ form, onSubmit, limits, store = { get: () => null, set: () => {} } }) {
   const input = form.querySelector("#input");
   const tray = form.querySelector("#attachments");
   const micButton = form.querySelector("#mic");
+  const langSelect = form.querySelector("#lang");
   const discardButton = form.querySelector("#discard");
   const attachButton = form.querySelector("#attach");
   const fileInput = form.querySelector("#files");
@@ -59,7 +61,16 @@ export function createComposer({ form, onSubmit, limits }) {
     refresh();
   }
 
+  let setting = normalizeSetting(store.get("chronos.lang"));
+  const auto = document.createElement("option");
+  auto.value = AUTO;
+  auto.textContent = "Auto";
+  langSelect.append(auto, ...LANGUAGES.map((l) => Object.assign(document.createElement("option"), { value: l.code, textContent: l.native, title: l.name })));
+  langSelect.value = setting;
+  langSelect.title = "Language. Auto: the microphone uses your browser's language and replies follow the language you write in.";
+
   const dictation = createDictation({
+    getLang: () => micLocale(setting, window.navigator?.language),
     onText: (transcript) => {
       input.value = appendTranscript(base, transcript);
       grow();
@@ -80,6 +91,20 @@ export function createComposer({ form, onSubmit, limits }) {
       }
     },
     onError: (message) => say(message),
+  });
+
+  langSelect.addEventListener("change", () => {
+    setting = normalizeSetting(langSelect.value);
+    store.set("chronos.lang", setting);
+    const chosen = languageByCode(setting);
+    if (dictation.active) {
+      dictation.stop();
+      say(`Language set to ${chosen ? chosen.name : "Auto"}. Tap the microphone to keep dictating.`);
+    } else if (chosen) {
+      say(`Voice input and replies now use ${chosen.name}.`);
+    } else {
+      say("Auto: the microphone uses your browser's language; replies follow the language you write in.");
+    }
   });
 
   setIcon(attachButton, "attach");
@@ -252,5 +277,7 @@ export function createComposer({ form, onSubmit, limits }) {
     stopDictation: () => dictation.abort(),
     destroy: () => dictation.abort(),
     dictation,
+    language: () => setting,
+    hint: () => (setting === AUTO ? null : setting),
   };
 }

@@ -115,7 +115,7 @@ const stop = new Set(
 );
 
 export function ftsQuery(text: string) {
-  const tokens = text.toLowerCase().match(/[a-z0-9][a-z0-9.+#-]{2,}/g) ?? [];
+  const tokens = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}.+#-]{2,}/gu) ?? [];
   const unique = [...new Set(tokens.filter((t) => !stop.has(t)))].slice(0, 12);
   return unique.map((t) => `"${t.replace(/"/g, "")}"`).join(" OR ");
 }

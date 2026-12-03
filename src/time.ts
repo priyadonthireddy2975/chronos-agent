@@ -1,4 +1,5 @@
 import * as chrono from "chrono-node";
+import { localizedLastTimeCue, localizedMemoryCue, relativeTermsIn } from "./lang.js";
 
 export type DateWindow = { label: string; from: string; to: string };
 
@@ -91,14 +92,20 @@ export function resolveDates(text: string, now: Date, tz: string): DateWindow[] 
   const mondayOffset = (weekday(today) + 6) % 7;
   const thisMonday = addDays(today, -mondayOffset);
 
-  if (/\blast week\b/.test(lower)) {
+  const local = relativeTermsIn(lower);
+  if (local.has("yesterday")) {
+    const day = addDays(today, -1);
+    windows.push(windowOf(day, day, tz, "yesterday"));
+  }
+
+  if (/\blast week\b/.test(lower) || local.has("lastWeek")) {
     const start = addDays(thisMonday, -7);
     windows.push(windowOf(start, addDays(start, 6), tz, "last week"));
   }
-  if (/\bthis week\b/.test(lower)) {
+  if (/\bthis week\b/.test(lower) || local.has("thisWeek")) {
     windows.push(windowOf(thisMonday, today, tz, "this week"));
   }
-  if (/\blast month\b/.test(lower)) {
+  if (/\blast month\b/.test(lower) || local.has("lastMonth")) {
     const firstThis = { y: today.y, m: today.m, d: 1 };
     const lastPrev = addDays(firstThis, -1);
     windows.push(windowOf({ y: lastPrev.y, m: lastPrev.m, d: 1 }, lastPrev, tz, "last month"));
@@ -128,7 +135,11 @@ export function resolveDates(text: string, now: Date, tz: string): DateWindow[] 
   });
 }
 
-export const memoryCue =
+const englishMemoryCue =
   /\b(did (i|we)|what (did|was|were)|you (told|said|answered|recommended|mentioned|suggested)|i (asked|said|told|mentioned)|we (discussed|talked|shortlisted|chose|looked|picked)|last time|earlier|previous(ly)?|remember|since|still correct|changed)\b/i;
 
-export const lastTimeCue = /\b(last time|last conversation|previous conversation|previous chat|our last|earlier chat)\b/i;
+const englishLastTime = /\b(last time|last conversation|previous conversation|previous chat|our last|earlier chat)\b/i;
+
+export const memoryCue = { test: (text: string) => englishMemoryCue.test(text) || localizedMemoryCue(text) };
+
+export const lastTimeCue = { test: (text: string) => englishLastTime.test(text) || localizedLastTimeCue(text) };
