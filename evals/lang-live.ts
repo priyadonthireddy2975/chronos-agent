@@ -37,6 +37,21 @@ async function ask(message: string, conversationId: string, language = "auto"): 
   return run;
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const transient = /quota|rate.?limit|high demand|overloaded|unavailable|429|503/i;
+
+async function askPatiently(message: string, conversationId: string, language?: string): Promise<Run> {
+  let run = await ask(message, conversationId, language);
+  for (let attempt = 0; attempt < 2 && run.error && transient.test(run.error); attempt++) {
+    const hinted = Number(/retry in (\d+(?:\.\d+)?)s/i.exec(run.error)?.[1]);
+    const wait = Math.min(65, Number.isFinite(hinted) ? Math.ceil(hinted) + 3 : 30);
+    console.log(`      waiting ${wait}s for a provider limit, then retrying`);
+    await sleep(wait * 1000);
+    run = await ask(message, conversationId, language);
+  }
+  return run;
+}
+
 const ranges: Record<string, RegExp> = {
   latin: /[A-Za-z]/g,
   telugu: /[ఀ-౿]/g,
@@ -54,6 +69,8 @@ const stray = (text: string, script: string) => {
   return (other + odd) / Math.max(1, own + other + odd);
 };
 const pure = (text: string, script: string) => (stray(text, script) <= 0.01 ? [] : [`${pct(stray(text, script))} of the letters are from another script`]);
+const narrates = (text: string) =>
+  /चूँकि आपने (हिंदी|हिन्दी)|चुकि आपने (हिंदी|हिन्दी)|आपने (हिंदी|हिन्दी|अंग्रेज़ी|अंग्रेजी) में पूछा|मैं (हिंदी|हिन्दी) में (जवाब|उत्तर)|మీరు (తెలుగులో|హిందీలో|ఇంగ్లీష్‌లో) అడిగారు|తెలుగులో సమాధానం|because you (asked|wrote) in|answering in (Hindi|Telugu|English)|reply(ing)? in (Hindi|Telugu|English)/i.test(text) ? ["the reply explains which language it is using"] : [];
 const id = () => `lang-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
 
 type Case = { name: string; steps: Array<{ message: string; language?: string; conv?: string }>; check: (runs: Run[]) => string[] };
@@ -90,7 +107,9 @@ const cases: Case[] = [
     ],
   },
   { name: "an explicit request overrides the language of the question", steps: [{ message: "Answer in Hindi: what is the capital of France?" }], check: ([r]) => [...(share(r.text, "hindi") >= 0.35 && /पेरिस|पैरिस/.test(r.text) ? [] : [`hindi share ${pct(share(r.text, "hindi"))}`]), ...pure(r.text, "hindi")] },
-  { name: "the chosen language is used when a message is ambiguous", steps: [{ message: "OK", language: "te" }], check: ([r]) => (share(r.text, "telugu") >= 0.2 ? [] : [`telugu share ${pct(share(r.text, "telugu"))}`]) },
+  { name: "chosen Hindi overrides an English question", steps: [{ message: "What is the capital of France?", language: "hi" }], check: ([r]) => [...(share(r.text, "hindi") >= 0.35 ? [] : [`hindi share ${pct(share(r.text, "hindi"))}`]), ...pure(r.text, "hindi")] },
+  { name: "chosen English overrides a Telugu question", steps: [{ message: "ఫ్రాన్స్ రాజధాని ఏది?", language: "en" }], check: ([r]) => (share(r.text, "latin") >= 0.9 ? [] : [`latin share ${pct(share(r.text, "latin"))}`]) },
+  { name: "chosen Telugu overrides a Hindi question and an explicit Hindi request", steps: [{ message: "फ्रांस की राजधानी क्या है? Answer in Hindi.", language: "te" }], check: ([r]) => [...(share(r.text, "telugu") >= 0.35 ? [] : [`telugu share ${pct(share(r.text, "telugu"))}`]), ...pure(r.text, "telugu")] },
   {
     name: "memory works across languages: asked in Telugu, recalled in Hindi from a new conversation",
     steps: [
@@ -105,9 +124,12 @@ let failed = 0;
 const rows: string[] = [];
 for (const c of cases) {
   const runs: Run[] = [];
-  for (const step of c.steps) runs.push(await ask(step.message, step.conv ?? id(), step.language));
+  for (const step of c.steps) {
+    runs.push(await askPatiently(step.message, step.conv ?? id(), step.language));
+    await sleep(4000);
+  }
   const errors = runs.filter((r) => r.error).map((r) => `error: ${r.error}`);
-  const problems = errors.length ? errors : c.check(runs);
+  const problems = errors.length ? errors : [...c.check(runs), ...runs.flatMap((r) => narrates(r.text))];
   if (problems.length) failed++;
   console.log(`${problems.length ? "FAIL" : "PASS"}  ${c.name}${problems.length ? `  -> ${problems.join("; ")}` : ""}`);
   runs.forEach((r, i) => console.log(`      reply ${i + 1}: ${r.text.replace(/\s+/g, " ").slice(0, 160)}`));

@@ -19,8 +19,6 @@ export function normalizeSetting(value) {
 export function micLocale(setting, navigatorLanguage = "en-US") {
   const chosen = byCode.get(setting);
   if (!chosen) return navigatorLanguage || "en-US";
-  const nav = String(navigatorLanguage || "");
-  if (nav.toLowerCase().split("-")[0] === chosen.code && nav.includes("-")) return nav;
   return chosen.locale;
 }
 
@@ -117,4 +115,11 @@ export function describeMissing(codes) {
   const names = [...new Set(codes)].map((c) => byCode.get(c)?.name).filter(Boolean);
   if (!names.length) return "Part of this reply is in a language this app cannot read aloud, so it was skipped.";
   return `No ${names.join(" or ")} voice is installed in this browser, so that part was not read aloud rather than mispronounced. Add a voice in your system's speech settings.`;
+}
+
+export function micLanguageLabel(setting, navigatorLanguage = "en-US") {
+  const locale = micLocale(setting, navigatorLanguage);
+  const known = byCode.get(String(locale).toLowerCase().split("-")[0]);
+  const name = known ? known.native : locale;
+  return setting === AUTO ? `${name} (browser language)` : name;
 }

@@ -1,11 +1,12 @@
 import { appendTranscript, checkAdd, shouldAttach } from "./attachments.js";
 import { createAttachmentCard } from "./attachment-card.js";
+import { createCloudDictation } from "./cloud-dictation.js";
 import { createDictation } from "./dictation.js";
 import { acceptTypes, readFile } from "./files.js";
 import { label, setIcon } from "./icons.js";
-import { AUTO, LANGUAGES, languageByCode, micLocale, normalizeSetting } from "./languages.js";
+import { AUTO, LANGUAGES, languageByCode, micLanguageLabel, micLocale, normalizeSetting } from "./languages.js";
 
-export function createComposer({ form, onSubmit, limits, store = { get: () => null, set: () => {} } }) {
+export function createComposer({ form, onSubmit, limits, transcribe = null, store = { get: () => null, set: () => {} } }) {
   const input = form.querySelector("#input");
   const tray = form.querySelector("#attachments");
   const micButton = form.querySelector("#mic");
@@ -15,6 +16,7 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
   const fileInput = form.querySelector("#files");
   const sendButton = form.querySelector("#send");
   const listening = form.querySelector("#listening");
+  const listeningLabel = form.querySelector("#listeningLabel");
   const notice = form.querySelector("#notice");
 
   const attachments = [];
@@ -64,46 +66,61 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
   let setting = normalizeSetting(store.get("chronos.lang"));
   const auto = document.createElement("option");
   auto.value = AUTO;
-  auto.textContent = "Auto";
-  langSelect.append(auto, ...LANGUAGES.map((l) => Object.assign(document.createElement("option"), { value: l.code, textContent: l.native, title: l.name })));
+  auto.textContent = "Auto Detect";
+  langSelect.append(auto, ...LANGUAGES.map((l) => Object.assign(document.createElement("option"), { value: l.code, textContent: l.code === "en" ? `English (${l.locale})` : `${l.native} — ${l.name} (${l.locale})`, title: l.name })));
   langSelect.value = setting;
-  langSelect.title = "Language. Auto: the microphone uses your browser's language and replies follow the language you write in.";
+  langSelect.title = "Language. Auto: speak any of the three languages and the words are written when you stop. Replies follow the language you write in.";
 
-  const dictation = createDictation({
-    getLang: () => micLocale(setting, window.navigator?.language),
+  let transcribing = false;
+  const handlers = {
     onText: (transcript) => {
       input.value = appendTranscript(base, transcript);
       grow();
       refresh();
     },
     onState: (state) => {
-      const on = state !== "idle";
+      const on = state === "listening";
+      const working = state === "working";
       micButton.classList.toggle("recording", on);
       micButton.setAttribute("aria-pressed", String(on));
-      listening.hidden = state !== "listening";
-      discardButton.hidden = !on;
+      micButton.disabled = working;
+      listening.hidden = !on;
+      if (on) listeningLabel.textContent = `Listening · ${engine === cloud ? "Auto (written when you stop)" : micLanguageLabel(setting, window.navigator?.language)}`;
+      if (working) {
+        transcribing = true;
+        say("Transcribing…", true);
+      } else if (transcribing) {
+        transcribing = false;
+        if (notice.textContent === "Transcribing…") say("");
+      }
+      discardButton.hidden = !(on || working);
       setIcon(micButton, on ? "stop" : "mic");
       label(micButton, on ? "Stop dictation (Esc)" : "Dictate (Alt+Shift+M)");
-      if (!on) {
+      if (state === "idle") {
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
         refresh();
       }
     },
     onError: (message) => say(message),
-  });
+  };
+
+  const dictation = createDictation({ getLang: () => micLocale(setting, window.navigator?.language), ...handlers });
+  const cloud = createCloudDictation({ transcribe: transcribe || (async () => ""), ...handlers });
+  let engine = dictation;
+  const cloudReady = () => Boolean(transcribe) && cloud.supported && limits().transcribe !== false;
 
   langSelect.addEventListener("change", () => {
     setting = normalizeSetting(langSelect.value);
     store.set("chronos.lang", setting);
     const chosen = languageByCode(setting);
-    if (dictation.active) {
-      dictation.stop();
-      say(`Language set to ${chosen ? chosen.name : "Auto"}. Tap the microphone to keep dictating.`);
+    if (engine.active) {
+      engine.stop();
+      say(`Language set to ${chosen ? chosen.name : "Auto Detect"}. Tap the microphone to keep dictating.`);
     } else if (chosen) {
       say(`Voice input and replies now use ${chosen.name}.`);
     } else {
-      say("Auto: the microphone uses your browser's language; replies follow the language you write in.");
+      say("Auto: speak in English, Hindi or Telugu; your words are written when you stop. Replies follow the language you write in.");
     }
   });
 
@@ -153,7 +170,7 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
   setIcon(discardButton, "close");
   label(discardButton, "Discard dictation");
   discardButton.addEventListener("click", () => {
-    dictation.abort();
+    engine.abort();
     input.value = origin;
     grow();
     refresh();
@@ -162,7 +179,7 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
   });
 
   setIcon(micButton, "mic");
-  if (dictation.supported) {
+  if (dictation.supported || (transcribe && cloud.supported)) {
     label(micButton, "Dictate (Alt+Shift+M)");
   } else {
     micButton.disabled = true;
@@ -170,26 +187,29 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
   }
 
   function toggleMic() {
-    if (!dictation.supported) {
-      say(dictation.reason);
+    if (engine.active) {
+      engine.stop();
       return;
     }
-    if (dictation.active) {
-      dictation.stop();
+    if (cloud.busy) return;
+    engine = setting === AUTO && cloudReady() ? cloud : dictation;
+    if (!engine.supported) {
+      say(engine.reason);
       return;
     }
     say("");
     base = input.value;
     origin = input.value;
-    dictation.start();
+    if (engine === cloud) say("Auto: speak in any of the three languages. Your words appear when you stop.");
+    engine.start();
   }
 
   micButton.addEventListener("click", toggleMic);
 
   input.addEventListener("input", () => {
-    if (dictation.active) {
+    if (engine.active) {
+      engine.rebase();
       base = input.value;
-      dictation.rebase();
     }
     grow();
     refresh();
@@ -223,18 +243,21 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
     if (event.altKey && event.shiftKey && event.code === "KeyM") {
       event.preventDefault();
       toggleMic();
-    } else if (event.key === "Escape" && dictation.active) {
+    } else if (event.key === "Escape" && engine.active) {
       event.preventDefault();
-      dictation.stop();
+      engine.stop();
     }
   });
 
-  window.addEventListener("pagehide", () => dictation.abort());
+  window.addEventListener("pagehide", () => {
+    dictation.abort();
+    cloud.abort();
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (busy) return;
-    if (dictation.active) dictation.abort();
+    if (engine.active || cloud.busy) engine.abort();
     const message = input.value.trim();
     if (!message && !attachments.length) return;
     const max = limits().messageChars;
@@ -274,8 +297,14 @@ export function createComposer({ form, onSubmit, limits, store = { get: () => nu
       input.setSelectionRange(input.value.length, input.value.length);
       return true;
     },
-    stopDictation: () => dictation.abort(),
-    destroy: () => dictation.abort(),
+    stopDictation: () => {
+      dictation.abort();
+      cloud.abort();
+    },
+    destroy: () => {
+      dictation.abort();
+      cloud.abort();
+    },
     dictation,
     language: () => setting,
     hint: () => (setting === AUTO ? null : setting),

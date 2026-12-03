@@ -32,14 +32,22 @@ The paperclip in the message box adds PDFs and plain-text files (txt, md, csv, j
 
 ## Languages
 
-Three languages are supported and tested: English, हिन्दी (Hindi) and తెలుగు (Telugu). The small selector next to the paperclip sets the language for the microphone and read-aloud (Auto or one of the three) and is remembered in your browser. Known limit: now and then the model slips a single word from another script into a reply (seen once in Telugu, with a Bengali word, and more often in Gujarati, which is why it was dropped). `npm run eval:lang` measures it.
+Three languages are supported and tested: English, हिन्दी (Hindi) and తెలుగు (Telugu). The small selector next to the paperclip sets the language for the microphone, replies and read-aloud (Auto Detect or one of the three) and is remembered in your browser. Known limit: now and then the model slips a single word from another script into a reply (seen once in Telugu, with a Bengali word, and more often in Gujarati, which is why it was dropped). `npm run eval:lang` measures it.
 
-- **Replies** follow the language you write in, including mixed Telugu-English or Hindi-English, and switch when you switch. Product names, code and technical terms stay in English. If you ask for a language, you get it.
-- **Microphone**: browsers cannot detect which language is being spoken, so the microphone listens in the language you pick. On Auto it uses your browser's language. Change the selector to dictate in another language.
+- **Replies**: on Auto Detect they follow the language of each message, including mixed Telugu-English or Hindi-English, and switch when you switch. When you pick English, Hindi or Telugu, every reply is in that language only, even if you type in another. Product names, code and URLs stay as written.
+- **Microphone**: browsers cannot detect which language is being spoken, so live dictation listens in the language you pick (en-IN, hi-IN or te-IN). On Auto Detect the audio is recorded and Gemini transcribes it when you stop (below).
 - **Read-aloud** picks an installed voice for each sentence by its script (for example te-IN for Telugu). If your system has no voice for a language, that part is skipped with a message instead of being read in the wrong voice. Add voices in your system's speech settings.
 - **Memory and dates** work across languages: questions like "గత వారం" or "पिछले हफ्ते" resolve to the right dates, and search over past chats uses meaning, so a question in Hindi can recall one asked in Telugu.
 
 `npm run eval:lang` (server running, real keys) asks real questions in English, Telugu, Hindi, mixed language and with language switches, and writes `evals/LAST_LANG.md`.
+
+### Auto microphone
+
+Browsers cannot tell which language is being spoken, so the live dictation always listens in one chosen language. On **Auto**, the microphone instead records, and when you stop it the audio (converted to 16 kHz WAV in the browser) goes to `POST /api/transcribe`, where Gemini writes it in the language you spoke, each in its own script. Words therefore appear when you stop, not while you talk; choose English, Hindi or Telugu for live text. Recordings stop at 4 minutes, are limited to 10 MB and 12 a minute, and are not stored. If recording is unsupported, Auto falls back to live dictation in the browser's language. `TRANSCRIBE_MODEL` sets the model.
+
+### Natural Telugu voice
+
+Browser Telugu voices are often poor, so Telugu replies are read by Gemini speech instead (`POST /api/speak`, model `TTS_MODEL`, voice `TTS_VOICE`). It is a UI endpoint, not an agent tool, so web search is still the agent's only tool. English and Hindi stay on the device voice. The server caps each request at 600 characters, caches repeated sentences and allows 20 requests a minute. If the service fails or the browser blocks audio, that sentence falls back to the device voice and a notice is shown once. There is no setting for it in the app; set `TTS_ENABLED=0` to turn it off. Text sent for Telugu playback goes to Google, as chat text already does. It uses the free-tier Gemini quota.
 
 ## Try the memory
 
@@ -61,7 +69,7 @@ npm run eval
 npm run eval:live
 ```
 
-`npm run eval` runs 220 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
+`npm run eval` runs 256 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
 
 `npm run bench` compares the search layer before and after the latest changes with a simulated provider and writes `evals/LAST_BENCH.md`.
 

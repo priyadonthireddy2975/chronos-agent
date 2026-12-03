@@ -29,7 +29,15 @@ let conversationId = null;
 let lastUser = null;
 let limits = { attachmentChars: 100000, attachmentCount: 5, messageChars: 4000, pdfBytes: 15 * 1024 * 1024 };
 const streams = new Map();
-const speaker = createSpeaker();
+const speaker = createSpeaker(window, {
+  languages: new Set(["te"]),
+  enabled: () => limits.naturalVoice !== false,
+  fetchAudio: async (text, signal) => {
+    const response = await fetch("/api/speak", { method: "POST", headers: headers(), body: JSON.stringify({ text }), signal });
+    if (!response.ok) throw new Error(`speech ${response.status}`);
+    return response.blob();
+  },
+});
 
 autoRead.checked = store("chronos.autoread") === "1";
 autoRead.disabled = !speaker.supported;
@@ -39,6 +47,12 @@ autoRead.addEventListener("change", () => {
 });
 
 const composer = createComposer({
+  transcribe: async (wav) => {
+    const response = await fetch("/api/transcribe", { method: "POST", headers: { ...headers(), "Content-Type": "audio/wav" }, body: wav });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Transcription failed. Try again.");
+    return data.text || "";
+  },
   form: document.getElementById("form"),
   store: { get: (key) => store(key), set: (key, value) => store(key, value) },
   limits: () => limits,

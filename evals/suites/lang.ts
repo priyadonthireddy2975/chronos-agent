@@ -4,7 +4,7 @@ import { buildMemoryPack } from "../../src/memory/retrieve.js";
 import { changeCue } from "../../src/search/prefetch.js";
 import { lastTimeCue, memoryCue, resolveDates } from "../../src/time.js";
 import { createDictation } from "../../public/js/dictation.js";
-import { detectLanguage, micLocale, speechLocale } from "../../public/js/languages.js";
+import { detectLanguage, micLanguageLabel, micLocale, speechLocale } from "../../public/js/languages.js";
 import { chunkForSpeech } from "../../public/js/speakable.js";
 import { createSpeaker } from "../../public/js/speaker.js";
 import type { Register } from "./util.js";
@@ -86,6 +86,9 @@ export default function register(test: Register) {
   });
   test("language: the microphone follows the chosen language, or the browser's language on Auto", () => {
     return micLocale("te", "en-US") === "te-IN" && micLocale("auto", "en-GB") === "en-GB" && micLocale("hi", "en-US") === "hi-IN" && micLocale("zz", "fr-FR") === "fr-FR";
+  });
+  test("language: the microphone says which language it is listening in, and that Auto means the browser's", () => {
+    return micLanguageLabel("auto", "en-US") === "English (browser language)" && micLanguageLabel("te", "en-US") === "తెలుగు" && micLanguageLabel("hi", "en-US") === "हिन्दी" && micLanguageLabel("auto", "fr-FR") === "fr-FR (browser language)";
   });
   test("language: speech locales are regional, for example te-IN and hi-IN, and unknown languages get none", () => {
     return speechLocale("te") === "te-IN" && speechLocale("hi") === "hi-IN" && speechLocale("en") === "en-IN" && speechLocale("gu") === null && speechLocale("ta") === null && speechLocale("es") === null && speechLocale("und") === null;
@@ -186,8 +189,17 @@ export default function register(test: Register) {
     const text = systemPrompt(now, zone, "", "", null);
     return /Reply in the language of the user's latest message/.test(text) && /mixes languages/.test(text) && /technical terms in English/.test(text) && /switch with them/.test(text) && !/has set their language/.test(text);
   });
-  test("prompt: a chosen language is a fallback for unclear messages, not an override", () => {
-    const text = systemPrompt(now, zone, "", "", { code: "te", name: "Telugu" });
-    return /set their language to Telugu/.test(text) && /does not make its language clear/.test(text);
+  test("prompt: a chosen language is strict for every reply, for each of the three languages", () => {
+    return [["en", "English"], ["hi", "Hindi"], ["te", "Telugu"]].every(([code, name]) => {
+      const text = systemPrompt(now, zone, "", "", { code, name });
+      return text.includes(`fixed the reply language to ${name}`) && text.includes(`entirely in ${name}, whatever language the latest message is written in`) && /even if the user asks for another language/.test(text) && !/does not make its language clear/.test(text);
+    });
+  });
+  test("prompt: the model is told not to explain which language it is answering in", () => {
+    return /Never comment on the language you are using or why you chose it/.test(systemPrompt(now, zone, "", "", null)) && /Never comment on the language you are using/.test(systemPrompt(now, zone, "", "", { code: "hi", name: "Hindi" }));
+  });
+  test("prompt: Auto Detect sets no fixed language, so each message is answered in its own language", () => {
+    const text = systemPrompt(now, zone, "", "", null);
+    return !/fixed the reply language/.test(text) && /Reply in the language of the user's latest message/.test(text);
   });
 }

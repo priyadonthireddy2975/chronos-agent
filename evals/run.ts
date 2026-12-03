@@ -302,7 +302,7 @@ test("queue: failed job backs off and dies after repeated failures", () => {
   return (db.db.prepare("select status from jobs where id = ?").get(job.id) as { status: string }).status === "failed";
 });
 
-for (const name of ["regression", "search", "security", "failures", "recall", "prefetch", "voice", "files", "lang", "persistence"]) {
+for (const name of ["regression", "search", "security", "failures", "recall", "prefetch", "voice", "files", "lang", "speech", "transcribe", "matrix", "persistence"]) {
   const suite = await import(`./suites/${name}.js`);
   suite.default(test);
 }

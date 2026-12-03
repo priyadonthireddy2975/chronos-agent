@@ -37,6 +37,11 @@ export const config = {
   minSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.6),
   memoryTokenBudget: Number(process.env.MEMORY_TOKEN_BUDGET ?? 1500),
   defaultProfile: process.env.DEFAULT_PROFILE ?? "default",
+  speech: {
+    enabled: (process.env.TTS_ENABLED ?? "1").trim() !== "0",
+    model: process.env.TTS_MODEL ?? "gemini-3.8-flash-tts",
+    voice: process.env.TTS_VOICE ?? "Kore",
+  },
   hasGeminiKey: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
   search: readSearchConfig(),
   cost: {

@@ -42,7 +42,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible,.att-full:focus-
 .profile{display:flex;gap:6px}
 .profile input{min-width:0;font-size:14px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);flex:1}
 label{font-size:12px;color:var(--muted)}
-.lang{height:34px;max-width:96px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:13px;padding:0 6px;cursor:pointer}
+.lang{height:34px;max-width:132px;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;font-size:13px;padding:0 6px;cursor:pointer}
 .lang:hover{background:var(--hover);color:var(--text)}
 .lang option{color:#222}
 .settings{margin-top:auto;border-top:1px solid var(--line);padding-top:8px}

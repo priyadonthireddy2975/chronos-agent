@@ -16,6 +16,8 @@ import { prefetchEvidence } from "./search/prefetch.js";
 import { buildMetrics, unverifiedNotice } from "./metrics.js";
 import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
 import { languageSetting, selectedLanguage } from "./lang.js";
+import { createTranscriber, TranscribeError, transcribeMaxBytes } from "./transcribe.js";
+import { createSpeechService, SpeechError, speechMaxChars } from "./speech.js";
 import { ExtractError, pdfMaxBytes, pdfToText } from "./extract.js";
 import { attachmentLimits, checkAttachments, composeMessage, splitMessage } from "./attachments.js";
 
@@ -51,11 +53,42 @@ app.post("/api/extract", { bodyLimit: pdfMaxBytes }, async (request, reply) => {
   }
 });
 
+const speech = createSpeechService({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.speech.model, voice: config.speech.voice });
+
+app.addContentTypeParser("audio/wav", { parseAs: "buffer", bodyLimit: transcribeMaxBytes }, (_request, payload, done) => done(null, payload));
+
+const transcriber = createTranscriber({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: process.env.TRANSCRIBE_MODEL ?? config.model });
+
+app.post("/api/transcribe", { bodyLimit: transcribeMaxBytes }, async (request, reply) => {
+  if (!Buffer.isBuffer(request.body)) return reply.code(415).send({ error: "Send the recording as audio/wav." });
+  try {
+    return { text: await transcriber.transcribe(request.body) };
+  } catch (error) {
+    if (error instanceof TranscribeError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  }
+});
+
+app.post("/api/speak", async (request, reply) => {
+  if (!config.speech.enabled) return reply.code(503).send({ error: "Natural voice is turned off." });
+  const parsed = z.object({ text: z.string().min(1).max(speechMaxChars) }).safeParse(request.body);
+  if (!parsed.success) return reply.code(400).send({ error: `Send text of 1 to ${speechMaxChars} characters.` });
+  try {
+    const { audio } = await speech.speak(parsed.data.text);
+    return reply.header("Content-Type", "audio/wav").header("Cache-Control", "no-store").send(audio);
+  } catch (error) {
+    if (error instanceof SpeechError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  }
+});
+
 app.get("/api/limits", async () => ({
   attachmentChars: attachmentLimits.maxChars,
   attachmentCount: attachmentLimits.maxCount,
   messageChars: 4000,
   pdfBytes: pdfMaxBytes,
+  naturalVoice: config.speech.enabled && config.hasGeminiKey,
+  transcribe: config.hasGeminiKey,
 }));
 
 app.get("/api/conversations", async (request) => {
