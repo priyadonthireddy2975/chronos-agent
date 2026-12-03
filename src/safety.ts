@@ -43,12 +43,26 @@ export function quarantine(input: string) {
   return { text: kept.join(" ").trim(), removed };
 }
 
+export function sanitizeQuery(query: string) {
+  if (/\b(?:sk|pk|key|token|secret|bearer)[-_ ]?[A-Za-z0-9_-]{16,}/i.test(query)) {
+    return { query: "", changed: true, problem: "the query looks like it contains a credential" };
+  }
+  const stripped = query
+    .replace(/(?:https?:\/\/|ftp:\/\/|www\.)\S*/gi, " ")
+    .replace(/[A-Za-z0-9+/_-]{40,}={0,2}/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300)
+    .trim();
+  const changed = stripped !== query.trim();
+  if (stripped.split(" ").filter((w) => w.length > 1).length < 1 || stripped.length < 2) {
+    return { query: "", changed, problem: "nothing searchable is left after removing links and long opaque strings" };
+  }
+  return { query: stripped, changed, problem: null as string | null };
+}
+
 export function checkQuery(query: string) {
-  if (query.length > 300) return "the query is too long to be a search query";
-  if (/https?:\/\/|www\.|ftp:\/\//i.test(query)) return "the query contains a URL";
-  if (/[A-Za-z0-9+/_-]{40,}={0,2}/.test(query)) return "the query contains a long opaque string";
-  if (/\b(?:sk|pk|key|token|secret|bearer)[-_ ]?[A-Za-z0-9_-]{16,}/i.test(query)) return "the query looks like it contains a credential";
-  return null;
+  return sanitizeQuery(query).problem;
 }
 
 export function checkDomains(domains: string[] | undefined) {

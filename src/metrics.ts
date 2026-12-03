@@ -61,8 +61,7 @@ export function buildMetrics(input: {
 export function unverifiedNotice(session: SearchSession) {
   const s = session.stats;
   const answered = s.cacheHits + s.deduped + Math.max(0, s.upstream - s.failed);
-  if (s.requested > 0 && answered === 0) {
-    return "Note: I could not reach the web search service, so this answer is not checked against current sources.";
-  }
-  return null;
+  if (s.requested === 0 || answered > 0) return null;
+  if (s.failed > 0) return "Note: I could not reach the web search service, so this answer is not checked against current sources.";
+  return "Note: I could not run the web search for this answer, so it is not checked against current sources.";
 }

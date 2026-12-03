@@ -3,36 +3,30 @@
 A chat agent whose only tool is web search and which remembers earlier conversations by date. It recalls what it said, checks what is true now, and reports only what the evidence supports.
 
 ```
-question -> dates + memory (SQLite, FTS5, vectors) -> one Gemini loop <-> web_search session -> code checks -> stream
-                                                                          background: extract facts -> index
+question -> dates + memory (SQLite, FTS5, vectors) -> pre-search of remembered subjects -> one Gemini loop <-> web_search -> code checks -> stream
+                                                                                           background: extract facts -> index
 ```
 
 ## Decisions and trade-offs
 
-1. **One loop, one external tool.** No planner or sub-agents: each hop adds latency and a place to be wrong. The model picks queries, so code bounds it: 5 steps, 6 provider calls and a 25 s search deadline, all set in `.env`.
-2. **Search is a per-turn session.** Parallel lookups run under a concurrency limit of 4. Dedupe normalises queries but never across negations, dates or direction words ("from A to B" is not "from B to A"). Cache keys hold the resolved date window, so "this week" is never served next week; TTL follows volatility and `fresh` bypasses the cache. Cost: the limit makes five parallel lookups about twice as slow as unbounded, in exchange for staying inside provider rate limits.
-3. **Judgements are code, not prompts.** Change detection returns CHANGED, UNCHANGED, DIFFERENCE_DETECTED or UNVERIFIED from compared values and effective-date timing. Each citation is checked against its own sentence (entity, value, billing period, source date). Cost: these are text heuristics and can err both ways.
-4. **Web content is hostile by default.** In code, not wording: hidden and zero-width text is stripped; instruction-like sentences are removed before results are cached, shown to the model or stored; queries carrying URLs or long opaque strings are refused; answer links that came from no source are removed; no tool sends or writes anything. Cost: patterns miss new phrasings and can drop pages that discuss prompts. The model can still be swayed in wording, but it cannot act.
-5. **Dated, append-only memory.** Facts become claims labelled source-matched or merely stated, so memory and web values stay distinct. Extraction runs from a SQLite job queue off the request path.
+1. **One loop, one external tool.** No planner or sub-agents: each hop adds latency and a place to be wrong. Code bounds the model: 5 steps, 8 provider calls, a 25 s search deadline, all set in `.env`.
+2. **Change questions are searched before the model runs.** The server already knows which subjects were remembered, so it searches each in parallel, preferring the host the earlier answer cited, and hands over the results. This saves a model round trip and makes sources less dependent on query wording. Cost: up to five searches the model might not have chosen. `PREFETCH_ENABLED=0` disables it.
+3. **Search is a per-turn session.** Parallel lookups run under a limit of 4. Dedupe never merges across negations, dates or direction words. Cache keys hold the resolved date window, TTL follows volatility, and `fresh` bypasses the cache. Cost: the limit makes five lookups about twice as slow as unbounded, in exchange for staying inside rate limits.
+4. **Judgements are code, not prompts.** Change detection returns CHANGED, UNCHANGED, DIFFERENCE_DETECTED or UNVERIFIED from compared values and effective-date timing. Each citation is checked against its own sentence (entity, value, billing period, date). Cost: text heuristics can err both ways.
+5. **Web content is hostile by default.** In code: hidden text stripped; instruction-like sentences removed before caching, display or storage; links and opaque strings stripped from outgoing queries; unsourced links removed from answers; no tool sends or writes. Cost: patterns miss new phrasings and can drop pages that discuss prompts. The model can still be swayed in wording, but cannot act.
+6. **Dated, append-only memory.** Facts are labelled source-matched or merely stated. A whole-day question gets a counted list of that day's questions, marked partial if it exceeds the token budget. Extraction runs from a SQLite job queue.
+7. **Voice and pasted text stay in the browser.** Dictation and read-aloud use the Web Speech API: no key, no dependency, no stored audio, still one tool and the same chat endpoint. Dictation keeps listening through pauses until the person stops it, then they review and send. A hands-free voice loop was built and removed: the browser cannot reliably tell the assistant's own voice from the user's, so it was a heuristic I could not defend. Long pastes and uploaded files (PDF text is extracted on the server with `unpdf`; no model call, no new tool) travel as separate attachments, so memory lookup uses only the typed instruction. Cost: Chrome, Edge and Safari only, and Chrome sends audio to Google.
 
 ## Rejected
 
-Vector or graph database (SQLite covers one user); letting the model decide "changed or not" (it says "unchanged" when it found nothing); an embedding-based query cache (merges "X" with "X not Y"); an LLM call per result for reranking or injection screening (latency for modest gain); Redis (one process; the cost is a cold cache after restart).
+A server-side voice pipeline; truncating long pastes; a vector or graph database (SQLite covers one user); letting the model decide "changed or not" (it says "unchanged" when it found nothing); an embedding-based query cache (merges "X" with "X not Y"); an LLM call per result for reranking or injection screening; Redis (one process).
 
 ## Measured
 
-`npm run eval`: 143 offline cases, no keys. They include earlier citation mismatches and temporal misclassifications as regressions, provider failure and timeout, conflicting sources, missing memory, malicious pages and restart persistence. `npm run bench` (simulated 120 ms provider; before is the previous search layer):
+**Offline**: `npm run eval` runs 200 cases, no keys, including earlier citation and timing mistakes as regressions, provider failure, conflicts, missing memory, malicious pages and restart persistence, attachments and voice logic. `npm run bench` (simulated 120 ms provider; before = previous search layer): five lookups 123 ms unbounded vs 258 ms at limit 4; reworded repeat lookups next turn 5 calls vs 0; 20 runaway lookups 20 calls vs 8; pages passing instructions to the model 5 of 5 vs 0 of 5.
 
-| Scenario | Before | After |
-|---|---|---|
-| Five lookups, wall time | 122 ms (unbounded) | 254 ms (limit 4) |
-| Eight queries, three reworded | 7 calls | 5 calls |
-| Same lookups reworded next turn | 5 calls | 0 calls |
-| 20 runaway lookups | 20 calls | 6 calls |
-| Pages passing instructions to the model | 5 of 5 | 0 of 5 |
-
-Time to first token, tokens, cache hits and estimated cost per answer come from `npm run eval:live`; I have not recorded them here yet. Cost rates are estimates set in `.env`.
+**Live** (`npm run eval:live`, real Gemini and Tavily, 2 Dec 2026, before the pre-search): 10 of 11 pass. No-search answers take 1.1 to 2.2 s; change answers 8 to 14 s. Median first word 4.6 s (p90 10.7 s), 1.9 model calls and 1.5 searches per answer, about 10,000 input tokens, estimated $0.017 per answer. Consistency failed: three identical change questions agreed on prices 29% (one gave none), then 78% on a rerun, because runs write different queries and reach different sources. With the pre-search on, three identical runs agreed 90%, each making the same 4 searches and citing the same three or four vendor sites. One run per setting, and later runs can reuse the 5-minute cache, so it is encouraging but not conclusive.
 
 ## With another week
 
-A 50-prompt live eval to tune the similarity threshold (0.6, untuned) and budgets; persist the cache in SQLite; resolve each subject's official domain once; an optional classifier as a second injection layer; scheduled re-checks.
+Repeat the consistency run across fresh sessions with the cache cleared; a 50-prompt eval to tune the similarity threshold (0.6) and budgets; persist the cache in SQLite; an optional classifier as a second injection layer; scheduled re-checks.

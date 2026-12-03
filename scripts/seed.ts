@@ -3,7 +3,8 @@ import { addClaims, addTurn, db } from "../src/memory/db.js";
 import { localToday, safeTimezone } from "../src/time.js";
 
 const timezone = safeTimezone(process.env.SEED_TIMEZONE ?? "Asia/Kolkata");
-const userId = "default";
+const userId = process.argv[2] ?? process.env.SEED_PROFILE ?? "default";
+const prefix = userId === "default" ? "seed-" : `seed-${userId}-`;
 
 function utcFor(daysAgo: number, hour: number, minute: number) {
   const today = localToday(new Date(), timezone);
@@ -39,8 +40,9 @@ function daysSinceDate(month: number, day: number) {
   return Math.round((Date.UTC(today.y, today.m - 1, today.d) - Date.UTC(year, month - 1, day)) / 86_400_000);
 }
 
-db.prepare("delete from claims where turn_id in (select id from turns where conversation_id like 'seed-%')").run();
-db.prepare("delete from turns where conversation_id like 'seed-%'").run();
+db.prepare("delete from claims where turn_id in (select id from turns where user_id = ? and conversation_id like 'seed-%')").run(userId);
+db.prepare("delete from turn_embeddings where turn_id in (select id from turns where user_id = ? and conversation_id like 'seed-%')").run(userId);
+db.prepare("delete from turns where user_id = ? and conversation_id like 'seed-%'").run(userId);
 
 type Seed = {
   conversationId: string;
@@ -52,7 +54,7 @@ type Seed = {
 
 const seeds: Seed[] = [
   {
-    conversationId: "seed-crm-shortlist",
+    conversationId: `${prefix}crm-shortlist`,
     daysAgo: daysSince(1),
     question:
       "We are shortlisting 5 CRM tools for a 20-person sales team: HubSpot, Pipedrive, Zoho CRM, Salesforce and Freshsales. What does each cost per seat?",
@@ -67,7 +69,7 @@ const seeds: Seed[] = [
     ],
   },
   {
-    conversationId: "seed-postgres-hosting",
+    conversationId: `${prefix}postgres-hosting`,
     daysAgo: daysSince(2),
     question: "Which managed Postgres hosting options are good for a small startup, and what do they cost?",
     answer:
@@ -79,7 +81,7 @@ const seeds: Seed[] = [
     ],
   },
   {
-    conversationId: "seed-node-version",
+    conversationId: `${prefix}node-version`,
     daysAgo: daysSinceDate(11, 3),
     question: "What is the latest stable Node.js version and when does Node 20 reach end of life?",
     answer:

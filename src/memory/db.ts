@@ -195,6 +195,16 @@ export function turnsInWindow(userId: string, from: string, to: string, excludeC
     .all(userId, from, to, excludeConversation, limit) as TurnRow[];
 }
 
+export function userTurnsInWindow(userId: string, from: string, to: string, excludeConversation: string, limit: number) {
+  const total = db
+    .prepare("select count(*) as n, count(distinct conversation_id) as c from turns where user_id = ? and role = 'user' and created_at between ? and ? and conversation_id != ?")
+    .get(userId, from, to, excludeConversation) as { n: number; c: number };
+  const rows = db
+    .prepare("select * from turns where user_id = ? and role = 'user' and created_at between ? and ? and conversation_id != ? order by created_at asc limit ?")
+    .all(userId, from, to, excludeConversation, limit) as TurnRow[];
+  return { rows, total: total.n, conversations: total.c };
+}
+
 export function searchTurns(userId: string, query: string, excludeConversation: string, limit: number) {
   const q = ftsQuery(query);
   if (!q) return [] as TurnRow[];

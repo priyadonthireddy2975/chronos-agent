@@ -8,6 +8,7 @@ import {
   searchTurns,
   turnsById,
   turnsInWindow,
+  userTurnsInWindow,
   type ClaimRow,
   type TurnRow,
 } from "./db.js";
@@ -18,6 +19,7 @@ export type MemoryPack = {
   text: string;
   turnCount: number;
   claimCount: number;
+  claims: ClaimRow[];
   windows: DateWindow[];
   signals: { window: number; lastTime: number; keyword: number; semantic: number };
   tokens: number;
@@ -100,6 +102,30 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
   const cost = (turn: TurnRow) => tokensOf(clip(turn.content, turn.role === "user" ? 500 : 1400)) + 14;
   const claimReserve = Math.min(280, Math.floor(budget * 0.2));
 
+  const digestBudget = cue && windows.length ? Math.min(450, Math.floor(budget * 0.3)) : 0;
+  const digestLines: string[] = [];
+  let digestUsed = 0;
+  if (digestBudget > 0) {
+    for (const w of windows) {
+      const found = userTurnsInWindow(userId, w.from, w.to, conversationId, 80);
+      if (!found.total) continue;
+      const head = `Everything the user asked in ${w.label}: ${found.total} message${found.total === 1 ? "" : "s"} in ${found.conversations} conversation${found.conversations === 1 ? "" : "s"}.`;
+      const entries: string[] = [];
+      let room = digestBudget - digestUsed - tokensOf(head) - 20;
+      for (const row of found.rows) {
+        const line = `- ${formatLocal(row.created_at, timezone).slice(11)} ${clip(row.content, 100)}`;
+        if (tokensOf(line) > room) break;
+        room -= tokensOf(line);
+        entries.push(line);
+      }
+      const partial = entries.length < found.total ? ` Only the first ${entries.length} are listed, so say the list may be incomplete.` : "";
+      const block = [`${head}${partial}`, ...entries];
+      digestUsed += block.reduce((sum, l) => sum + tokensOf(l), 0);
+      digestLines.push(...block);
+    }
+  }
+  used += digestUsed;
+
   for (const turn of ranked) {
     if (chosen.has(turn.id)) continue;
     const group = [turn];
@@ -134,6 +160,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
       lines.push(`No saved conversations were found for ${w.label}. If the user asks about that date, say so plainly and do not guess.`);
     }
   }
+  if (digestLines.length) lines.push(...digestLines);
   if (ordered.length) {
     lines.push("Past messages (oldest first, times in the user's timezone):");
     for (const turn of ordered) {
@@ -150,6 +177,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
     text: lines.join("\n"),
     turnCount: ordered.length,
     claimCount: claims.length,
+    claims,
     windows,
     signals: { window: windowTurns.length, lastTime: lastTime.length, keyword: keywordTurns.length, semantic: semanticHits.length },
     tokens: used,

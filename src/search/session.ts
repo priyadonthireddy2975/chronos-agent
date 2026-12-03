@@ -1,5 +1,5 @@
 import { config, type SearchConfig } from "../config.js";
-import { checkDomains, checkQuery, cleanText, looksLikeInjection, quarantine } from "../safety.js";
+import { checkDomains, cleanText, looksLikeInjection, quarantine, sanitizeQuery } from "../safety.js";
 import { tavilyExtract, tavilySearch } from "../tools/search.js";
 import { SearchError, type SearchOutcome, type SearchParams } from "../tools/types.js";
 import { QueryCache, cacheKey, ttlFor } from "./cache.js";
@@ -86,13 +86,16 @@ export class SearchSession {
     return firstStartMs === null || lastEndMs === null ? 0 : lastEndMs - firstStartMs;
   }
 
-  async search(params: SearchParams): Promise<SearchOutcome> {
+  async search(input: SearchParams): Promise<SearchOutcome> {
     this.stats.requested++;
-    const problem = checkQuery(params.query) ?? checkDomains(params.domains);
+    const cleaned = sanitizeQuery(input.query);
+    const problem = cleaned.problem ?? checkDomains(input.domains);
     if (problem) {
       this.stats.refused++;
-      throw new SearchError("invalid", `Search refused: ${problem}.`);
+      console.log(`search refused (invalid): ${problem} | ${input.query.slice(0, 80)}`);
+      throw new SearchError("invalid", `Search refused: ${problem}. Write a short plain-text query of a few words.`);
     }
+    const params: SearchParams = { ...input, query: cleaned.query };
 
     const now = this.nowFn();
     const window = resolveWindow(params, now);
@@ -116,6 +119,7 @@ export class SearchSession {
 
     if (this.stats.upstream >= this.options.maxPerTurn) {
       this.stats.refused++;
+      console.log(`search refused (budget): ${params.query.slice(0, 80)}`);
       throw new SearchError("budget", `Search budget of ${this.options.maxPerTurn} lookups for this answer is used up. Answer with the evidence already retrieved and say what could not be checked.`);
     }
     this.deadlineAt ??= this.clock() + this.options.deadlineMs;

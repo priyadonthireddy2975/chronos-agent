@@ -11,7 +11,7 @@ function num(env: Env, name: string, fallback: number) {
 
 export function readSearchConfig(env: Env = process.env) {
   return {
-    maxPerTurn: num(env, "SEARCH_MAX_PER_TURN", 6),
+    maxPerTurn: num(env, "SEARCH_MAX_PER_TURN", 8),
     maxExtractsPerTurn: num(env, "EXTRACT_MAX_PER_TURN", 2),
     concurrency: Math.max(1, num(env, "SEARCH_CONCURRENCY", 4)),
     deadlineMs: num(env, "SEARCH_DEADLINE_MS", 25_000),
@@ -21,6 +21,8 @@ export function readSearchConfig(env: Env = process.env) {
     ttlStableMs: num(env, "CACHE_TTL_STABLE_SEC", 1800) * 1000,
     volatileWindowDays: num(env, "CACHE_VOLATILE_WINDOW_DAYS", 14),
     cacheMaxEntries: num(env, "CACHE_MAX_ENTRIES", 200),
+    prefetchEnabled: (env.PREFETCH_ENABLED ?? "1").trim() !== "0",
+    prefetchMax: num(env, "PREFETCH_MAX_QUERIES", 5),
     maxSteps: Math.max(1, num(env, "AGENT_MAX_STEPS", 5)),
   };
 }

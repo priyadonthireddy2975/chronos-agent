@@ -23,6 +23,12 @@ export default function register(test: Register) {
     await runSearch(new Map(), { query: "bravo pricing" }, (p) => session.search(p));
     return /could not reach the web search service/i.test(unverifiedNotice(session) ?? "");
   });
+  test("failure: a refused search gets an accurate notice, not a claim that the service was unreachable", async () => {
+    const { session } = makeSession(fakeProvider(() => []), { SEARCH_MAX_PER_TURN: "0" });
+    await runSearch(new Map(), { query: "alpha pricing" }, (p) => session.search(p));
+    const notice = unverifiedNotice(session) ?? "";
+    return /could not run the web search/i.test(notice) && !/reach/i.test(notice);
+  });
   test("failure: no notice when no search was needed, or when at least one search worked", async () => {
     const idle = makeSession(fakeProvider(() => [])).session;
     const provider = fakeProvider((p) => [hit(`https://${p.query.split(" ")[0]}.example/p`, "Zorbex Basic costs $6 per month for each seat.")], 0, (p) => p.query.startsWith("bravo"));

@@ -12,14 +12,18 @@ import { safeTimezone } from "./time.js";
 import { startWorker } from "./jobs/worker.js";
 import { auditCitations, citedIds, scrubInternal } from "./citations.js";
 import { createSession } from "./search/session.js";
+import { prefetchEvidence } from "./search/prefetch.js";
 import { buildMetrics, unverifiedNotice } from "./metrics.js";
 import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
+import { ExtractError, pdfMaxBytes, pdfToText } from "./extract.js";
+import { attachmentLimits, checkAttachments, composeMessage, splitMessage } from "./attachments.js";
 
 const idPattern = /^[A-Za-z0-9_-]{8,80}$/;
 const profilePattern = /^[a-z0-9_-]{1,40}$/;
 
 const body = z.object({
-  message: z.string().min(1).max(4000),
+  message: z.string().max(4000),
+  attachments: z.array(z.string().min(1)).max(attachmentLimits.maxCount).optional(),
   conversationId: z.string().regex(idPattern),
   timezone: z.string().optional(),
 });
@@ -33,6 +37,25 @@ const app = Fastify({ logger: false });
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 await app.register(fastifyStatic, { root: publicDir });
 
+app.addContentTypeParser("application/pdf", { parseAs: "buffer", bodyLimit: pdfMaxBytes }, (_request, payload, done) => done(null, payload));
+
+app.post("/api/extract", { bodyLimit: pdfMaxBytes }, async (request, reply) => {
+  if (!Buffer.isBuffer(request.body)) return reply.code(415).send({ error: "Send the file as application/pdf." });
+  try {
+    return await pdfToText(new Uint8Array(request.body));
+  } catch (error) {
+    if (error instanceof ExtractError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  }
+});
+
+app.get("/api/limits", async () => ({
+  attachmentChars: attachmentLimits.maxChars,
+  attachmentCount: attachmentLimits.maxCount,
+  messageChars: 4000,
+  pdfBytes: pdfMaxBytes,
+}));
+
 app.get("/api/conversations", async (request) => {
   const userId = profileOf(request.headers["x-profile"]);
   return { profile: userId, conversations: listConversations(userId, 40) };
@@ -42,12 +65,16 @@ app.get("/api/conversations/:id", async (request, reply) => {
   const userId = profileOf(request.headers["x-profile"]);
   const { id } = request.params as { id: string };
   if (!idPattern.test(id)) return reply.code(400).send({ error: "invalid id" });
-  const messages = conversationTurns(userId, id).map((t) => ({
-    role: t.role,
-    content: t.content,
-    createdAt: t.created_at,
-    sources: t.sources_json ? JSON.parse(t.sources_json) : [],
-  }));
+  const messages = conversationTurns(userId, id).map((t) => {
+    const split = t.role === "user" ? splitMessage(t.content) : { message: t.content, attachments: [] as string[] };
+    return {
+      role: t.role,
+      content: split.message,
+      attachments: split.attachments,
+      createdAt: t.created_at,
+      sources: t.sources_json ? JSON.parse(t.sources_json) : [],
+    };
+  });
   return { id, messages };
 });
 
@@ -57,7 +84,13 @@ app.post("/api/chat", async (request, reply) => {
     return reply.code(400).send({ error: "invalid body" });
   }
   const userId = profileOf(request.headers["x-profile"]);
-  const { message, conversationId } = parsed.data;
+  const { conversationId } = parsed.data;
+  const attachments = parsed.data.attachments ?? [];
+  const message = parsed.data.message.trim();
+  if (!message && !attachments.length) return reply.code(400).send({ error: "empty message" });
+  const attachmentError = checkAttachments(attachments);
+  if (attachmentError) return reply.code(413).send({ error: attachmentError });
+  const stored = composeMessage(message, attachments);
   const timezone = safeTimezone(parsed.data.timezone);
   const now = new Date();
   const startedAt = Date.now();
@@ -81,12 +114,13 @@ app.post("/api/chat", async (request, reply) => {
   let windowStart: Date | null = null;
   const known = new Set<string>();
   let memoryUrls: string[] = [];
+  let prefetched = 0;
   const registry = new Map<string, Source>();
 
   try {
-    const memory = await buildMemoryPack({ userId, conversationId, text: message, now, timezone });
+    const memory = await buildMemoryPack({ userId, conversationId, text: message || "attached text", now, timezone });
     windowStart = memory.windows.map((w) => new Date(w.from)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    addTurn(userId, conversationId, "user", message, null, now.toISOString());
+    addTurn(userId, conversationId, "user", stored, null, now.toISOString());
 
     if (process.env.DEBUG_MEMORY) {
       console.log("memory:", { ...memory.signals, turns: memory.turnCount, claims: memory.claimCount, tokens: memory.tokens });
@@ -105,7 +139,16 @@ app.post("/api/chat", async (request, reply) => {
 
     const memoryText = neutralizeMarkers(memory.text);
     memoryUrls = memoryText.match(/https?:\/\/[^\s)\]]+/g) ?? [];
-    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, userId, known, session });
+    let evidence = "";
+    if (config.search.prefetchEnabled) {
+      const pre = await prefetchEvidence({ claims: memory.claims, question: message, session, registry, known, max: config.search.prefetchMax });
+      if (pre) {
+        prefetched = pre.queries;
+        evidence = neutralizeMarkers(pre.text);
+        if (pre.answered > 0) send({ type: "status", text: `Checked ${pre.answered} source${pre.answered === 1 ? "" : "s"} for your earlier answers` });
+      }
+    }
+    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, userId, known, session, evidence });
 
     for await (const part of result.fullStream) {
       if (part.type === "text-delta") {
@@ -164,7 +207,7 @@ app.post("/api/chat", async (request, reply) => {
           : [],
     );
     send({ type: "sources", sources: sources.map(publicSource) });
-    const metrics = buildMetrics({ firstTokenMs, totalMs: Date.now() - startedAt, steps, compares, inputTokens, outputTokens, session });
+    const metrics = { ...buildMetrics({ firstTokenMs, totalMs: Date.now() - startedAt, steps, compares, inputTokens, outputTokens, session }), prefetched };
     console.log("metrics:", metrics);
     send({ type: "metrics", ...metrics });
     send({ type: "done" });

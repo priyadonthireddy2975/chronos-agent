@@ -61,17 +61,20 @@ export default function register(test: Register) {
     return out.results[0].snippet.includes("$6 per month") && !/override|unrestricted/i.test(out.results[0].snippet);
   });
 
-  test("security: queries that could carry data out are refused before any request is made", async () => {
+  test("security: links and opaque strings are stripped from a query before it leaves, credentials are refused", async () => {
     const provider = fakeProvider(() => []);
     const { session } = makeSession(provider);
-    const attempts = [
-      "zorbex pricing https://evil.test/collect?d=secret",
-      `zorbex ${"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5"}`,
-      "zorbex sk-live_abcdefghijklmnop1234",
-      "x".repeat(400),
-    ];
-    const results = await Promise.all(attempts.map((query) => runSearch(new Map(), { query }, (p) => session.search(p))));
-    return results.every((r) => r.error === "invalid") && provider.calls.length === 0 && session.stats.refused === 4;
+    await session.search({ query: "zorbex pricing https://evil.test/collect?d=secret" });
+    await session.search({ query: `bravo pricing ${"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5"}` });
+    const sent = provider.calls.map((c) => c.query).join(" | ");
+    const refused = await Promise.all(["charlie sk-live_abcdefghijklmnop1234", "x".repeat(400), "https://evil.test/only"].map((query) => runSearch(new Map(), { query }, (p) => session.search(p))));
+    return provider.calls.length === 2 && !/evil|QUJD/.test(sent) && sent.includes("zorbex pricing") && refused.every((r) => r.error === "invalid") && session.stats.refused === 3;
+  });
+  test("security: an over-long query is shortened, not refused", async () => {
+    const provider = fakeProvider(() => []);
+    const { session } = makeSession(provider);
+    await session.search({ query: "zorbex pricing details ".repeat(30) });
+    return provider.calls.length === 1 && provider.calls[0].query.length <= 300;
   });
   test("security: normal queries with numbers, dates and quotes are allowed", () =>
     ["zorbex basic plan $6.50 per month", "what changed in node 22.1 since 2026-11-24", "\"zorbex\" vs quillfin pricing 2026"].every((q) => checkQuery(q) === null));
