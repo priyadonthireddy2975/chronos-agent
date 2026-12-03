@@ -16,7 +16,9 @@ import { prefetchEvidence } from "./search/prefetch.js";
 import { buildMetrics, unverifiedNotice } from "./metrics.js";
 import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
 import { languageSetting, selectedLanguage } from "./lang.js";
-import { createTranscriber, TranscribeError, transcribeMaxBytes } from "./transcribe.js";
+import { touch } from "./activity.js";
+import { checkGeminiKey, checkGroqKey, pickGroqModels } from "./keycheck.js";
+import { createGroqTranscriber, createTranscriber, TranscribeError, transcribeMaxBytes } from "./transcribe.js";
 import { createSpeechService, SpeechError, speechMaxChars } from "./speech.js";
 import { ExtractError, pdfMaxBytes, pdfToText } from "./extract.js";
 import { attachmentLimits, checkAttachments, composeMessage, splitMessage } from "./attachments.js";
@@ -57,12 +59,21 @@ const speech = createSpeechService({ apiKey: process.env.GOOGLE_GENERATIVE_AI_AP
 
 app.addContentTypeParser("audio/wav", { parseAs: "buffer", bodyLimit: transcribeMaxBytes }, (_request, payload, done) => done(null, payload));
 
-const transcriber = createTranscriber({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: process.env.TRANSCRIBE_MODEL ?? config.model });
+const groqTranscriber = createGroqTranscriber({ apiKey: process.env.GROQ_API_KEY, model: config.groqTranscribeModel, fallbackModel: config.groqTranscribeFallback, perMinute: 30 });
+const useGeminiForSpeech = config.hasGeminiKey && (process.env.TRANSCRIBE_PROVIDER ?? "").trim().toLowerCase() !== "groq";
+const transcriber = !useGeminiForSpeech && config.hasGroqKey
+  ? { transcribe: (audio: Buffer) => groqTranscriber.transcribe(audio) }
+  : createTranscriber({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: process.env.TRANSCRIBE_MODEL ?? config.model, fallbackModel: process.env.TRANSCRIBE_FALLBACK_MODEL ?? "gemini-2.5-flash", perMinute: 40 });
 
 app.post("/api/transcribe", { bodyLimit: transcribeMaxBytes }, async (request, reply) => {
   if (!Buffer.isBuffer(request.body)) return reply.code(415).send({ error: "Send the recording as audio/wav." });
+  touch();
+  const startedAt = Date.now();
   try {
-    return { text: await transcriber.transcribe(request.body) };
+    const text = await transcriber.transcribe(request.body);
+    console.log(`transcribe: ${Date.now() - startedAt}ms for ${((request.body.length - 44) / 32000).toFixed(1)}s of audio`);
+    touch();
+    return { text };
   } catch (error) {
     if (error instanceof TranscribeError) return reply.code(error.status).send({ error: error.message });
     throw error;
@@ -73,8 +84,11 @@ app.post("/api/speak", async (request, reply) => {
   if (!config.speech.enabled) return reply.code(503).send({ error: "Natural voice is turned off." });
   const parsed = z.object({ text: z.string().min(1).max(speechMaxChars) }).safeParse(request.body);
   if (!parsed.success) return reply.code(400).send({ error: `Send text of 1 to ${speechMaxChars} characters.` });
+  touch();
+  const spokeAt = Date.now();
   try {
-    const { audio } = await speech.speak(parsed.data.text);
+    const { audio, cached } = await speech.speak(parsed.data.text);
+    console.log(`speak: ${Date.now() - spokeAt}ms${cached ? " (cached)" : ""}`);
     return reply.header("Content-Type", "audio/wav").header("Cache-Control", "no-store").send(audio);
   } catch (error) {
     if (error instanceof SpeechError) return reply.code(error.status).send({ error: error.message });
@@ -88,7 +102,7 @@ app.get("/api/limits", async () => ({
   messageChars: 4000,
   pdfBytes: pdfMaxBytes,
   naturalVoice: config.speech.enabled && config.hasGeminiKey,
-  transcribe: config.hasGeminiKey,
+  transcribe: config.hasGeminiKey || config.hasGroqKey,
 }));
 
 app.get("/api/conversations", async (request) => {
@@ -118,6 +132,7 @@ app.post("/api/chat", async (request, reply) => {
   if (!parsed.success) {
     return reply.code(400).send({ error: "invalid body" });
   }
+  touch();
   const userId = profileOf(request.headers["x-profile"]);
   const { conversationId } = parsed.data;
   const attachments = parsed.data.attachments ?? [];
@@ -143,6 +158,12 @@ app.post("/api/chat", async (request, reply) => {
   });
 
   const send = (event: object) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  send({ type: "status", text: "Thinking…" });
+  const slowTimer = setTimeout(() => {
+    if (firstTokenMs === null) send({ type: "status", text: "Still working. The model is slower than usual right now." });
+  }, 6000);
+  let memoryMs = 0;
+  let prefetchMs = 0;
 
   let answer = "";
   let failed = false;
@@ -153,7 +174,9 @@ app.post("/api/chat", async (request, reply) => {
   const registry = new Map<string, Source>();
 
   try {
+    const memoryStart = Date.now();
     const memory = await buildMemoryPack({ userId, conversationId, text: message || "attached text", now, timezone });
+    memoryMs = Date.now() - memoryStart;
     windowStart = memory.windows.map((w) => new Date(w.from)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     addTurn(userId, conversationId, "user", stored, null, now.toISOString());
 
@@ -176,7 +199,9 @@ app.post("/api/chat", async (request, reply) => {
     memoryUrls = memoryText.match(/https?:\/\/[^\s)\]]+/g) ?? [];
     let evidence = "";
     if (config.search.prefetchEnabled) {
-      const pre = await prefetchEvidence({ claims: memory.claims, question: message, session, registry, known, max: config.search.prefetchMax });
+      const prefetchStart = Date.now();
+      const pre = await prefetchEvidence({ claims: memory.claims, question: message, session, registry, known, max: config.search.prefetchMax, deadlineMs: config.search.prefetchDeadlineMs });
+      prefetchMs = Date.now() - prefetchStart;
       if (pre) {
         prefetched = pre.queries;
         evidence = neutralizeMarkers(pre.text);
@@ -216,6 +241,7 @@ app.post("/api/chat", async (request, reply) => {
     send({ type: "error", message: text });
   }
 
+  clearTimeout(slowTimer);
   if (!failed && answer) {
     const all = [...registry.values()];
     const audited = auditCitations(scrubInternal(answer), all, { sinceDate: windowStart, now, known: [...known] });
@@ -242,17 +268,18 @@ app.post("/api/chat", async (request, reply) => {
           : [],
     );
     send({ type: "sources", sources: sources.map(publicSource) });
-    const metrics = { ...buildMetrics({ firstTokenMs, totalMs: Date.now() - startedAt, steps, compares, inputTokens, outputTokens, session }), prefetched };
+    const metrics = { ...buildMetrics({ firstTokenMs, totalMs: Date.now() - startedAt, steps, compares, inputTokens, outputTokens, session }), prefetched, memoryMs, prefetchMs };
     console.log("metrics:", metrics);
     send({ type: "metrics", ...metrics });
     send({ type: "done" });
   }
+  touch();
   reply.raw.end();
   return reply;
 });
 
-if (!config.hasGeminiKey) {
-  console.warn("GOOGLE_GENERATIVE_AI_API_KEY is not set");
+if (!config.hasLlmKey) {
+  console.warn(config.provider === "groq" ? "GROQ_API_KEY is not set" : "GOOGLE_GENERATIVE_AI_API_KEY is not set");
 }
 
 process.on("unhandledRejection", (reason) => console.error("unhandled rejection:", reason));
@@ -261,3 +288,24 @@ process.on("uncaughtException", (error) => console.error("uncaught exception:", 
 startWorker();
 await app.listen({ port: config.port, host: "0.0.0.0" });
 console.log(`Chronos running on http://localhost:${config.port}`);
+console.log(`Auto mic transcription: ${useGeminiForSpeech ? "Gemini" : config.hasGroqKey ? "Groq Whisper" : "off"}`);
+if (config.provider === "groq" && config.hasGroqKey) {
+  const key = await checkGroqKey(process.env.GROQ_API_KEY, [config.groqModel, config.groqTranscribeModel]);
+  const models = "models" in key ? (key.models ?? []) : [];
+  if (key.ok && models.length) {
+    const picked = pickGroqModels(models, config.groqModel, config.groqTranscribeModel, config.groqTranscribeFallback);
+    if (picked.chat !== config.groqModel) console.log(`Groq: ${config.groqModel} is not available to this key, using ${picked.chat} for chat`);
+    config.groqModel = picked.chat;
+    if (picked.transcribe !== config.groqTranscribeModel) console.log(`Groq: using ${picked.transcribe} for transcription`);
+    config.groqTranscribeModel = picked.transcribe;
+    config.groqTranscribeFallback = picked.fallback;
+    groqTranscriber.setModels(picked.transcribe, picked.fallback);
+    console.log(`Groq key check: Groq key accepted. Chat model: ${config.groqModel}. Transcription: ${config.groqTranscribeModel}.`);
+  } else {
+    console.error(`Groq key check: ${key.message}`);
+  }
+}
+if (config.hasGeminiKey) {
+  const key = await checkGeminiKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY);
+  (key.ok ? console.log : console.error)(`Gemini key check: ${key.message}`);
+}

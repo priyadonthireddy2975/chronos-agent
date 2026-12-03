@@ -64,6 +64,9 @@ label{font-size:12px;color:var(--muted)}
 .notice.show{opacity:1}
 .listening{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--accent)}
 .listening[hidden]{display:none}
+.listening .wave{width:104px;height:24px;color:var(--accent)}
+#send.ready{animation:ready 1.4s ease-out 1}
+@keyframes ready{0%{box-shadow:0 0 0 0 var(--accent)}70%{box-shadow:0 0 0 10px transparent}100%{box-shadow:0 0 0 0 transparent}}
 .listening .dot{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 1.2s ease-in-out infinite}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:0;border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;padding:0}
 .icon-btn:hover:not(:disabled){background:var(--hover);color:var(--text)}
@@ -98,7 +101,7 @@ label{font-size:12px;color:var(--muted)}
 
 @keyframes pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}
 @keyframes ring{0%{box-shadow:0 0 0 0 rgba(201,100,66,.45)}100%{box-shadow:0 0 0 10px rgba(201,100,66,0)}}
-@media(prefers-reduced-motion:reduce){.listening .dot,#mic.recording{animation:none}.att-chevron{transition:none}}
+@media(prefers-reduced-motion:reduce){.listening .dot,#mic.recording,#send.ready{animation:none}.att-chevron{transition:none}}
 @media(max-width:700px){body{flex-direction:column}aside{width:100%;max-height:34vh;border-right:0;border-bottom:1px solid var(--line)}main{padding:10px}}
 
 #live.active{color:var(--accent)}

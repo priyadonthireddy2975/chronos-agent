@@ -255,8 +255,10 @@ function visible(stream, id) {
 }
 
 async function ask(id, payload, observer = {}) {
+  const sentAt = performance.now();
+  let firstWordLogged = false;
   lastUser = { message: payload.message, attachments: payload.attachments || [] };
-  const stream = { question: payload.message, attachments: payload.attachments || [], answer: "", status: "", bubble: null, statusEl: null, listed: false };
+  const stream = { question: payload.message, attachments: payload.attachments || [], answer: "", status: "Thinking…", bubble: null, statusEl: null, listed: false };
   streams.set(id, stream);
   const empty = log.querySelector(".empty");
   if (empty) empty.remove();
@@ -305,6 +307,10 @@ async function ask(id, payload, observer = {}) {
           refreshList();
         }
         if (event.type === "delta") {
+          if (!firstWordLogged) {
+            firstWordLogged = true;
+            console.info(`[chronos] first word ${Math.round(performance.now() - sentAt)} ms after send`);
+          }
           stream.answer += event.text;
           stream.status = "";
           observer.onDelta?.(event.text);

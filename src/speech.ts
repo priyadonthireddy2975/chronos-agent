@@ -64,6 +64,10 @@ export async function synthesize(text: string, options: SpeechOptions) {
   } catch {
     throw new SpeechError("The speech service could not be reached.", 502);
   }
+  if (!response.ok) {
+    const body = String((await Promise.resolve(response.text?.()).catch(() => "")) ?? "");
+    console.error(`speak upstream ${response.status} (${options.model}): ${body.replace(/\s+/g, " ").slice(0, 240)}`);
+  }
   if (!response.ok) throw new SpeechError(response.status === 429 ? "The speech service is busy. Try again in a moment." : "The speech service refused the request.", response.status === 429 ? 429 : 502);
   return audioFromResponse(await response.json().catch(() => null));
 }

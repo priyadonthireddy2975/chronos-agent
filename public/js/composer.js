@@ -1,6 +1,7 @@
 import { appendTranscript, checkAdd, shouldAttach } from "./attachments.js";
 import { createAttachmentCard } from "./attachment-card.js";
 import { createCloudDictation } from "./cloud-dictation.js";
+import { createWave, startMeter } from "./wave.js";
 import { createDictation } from "./dictation.js";
 import { acceptTypes, readFile } from "./files.js";
 import { label, setIcon } from "./icons.js";
@@ -21,6 +22,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
 
   const attachments = [];
   let busy = false;
+  let live = false;
   let base = "";
   let origin = "";
   let noticeTimer = 0;
@@ -42,7 +44,8 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
 
   function refresh() {
     const has = Boolean(input.value.trim()) || attachments.length > 0;
-    sendButton.disabled = busy || !has;
+    sendButton.disabled = busy || !(has || live);
+    label(sendButton, live ? "Stop and send now (Enter)" : "Send message (Enter)");
     tray.hidden = attachments.length === 0;
   }
 
@@ -69,9 +72,14 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   auto.textContent = "Auto Detect";
   langSelect.append(auto, ...LANGUAGES.map((l) => Object.assign(document.createElement("option"), { value: l.code, textContent: l.code === "en" ? `English (${l.locale})` : `${l.native} — ${l.name} (${l.locale})`, title: l.name })));
   langSelect.value = setting;
-  langSelect.title = "Language. Auto: speak any of the three languages and the words are written when you stop. Replies follow the language you write in.";
+  langSelect.title = "Language. Auto: speak any of the three languages and the words appear after each pause. Replies follow the language you write in.";
 
   let transcribing = false;
+  let pendingSend = false;
+  let stopAt = 0;
+  let stopMeter = () => {};
+  let readyTimer = 0;
+  const wave = createWave(form.querySelector("#wave") || document.createElement("canvas"));
   const handlers = {
     onText: (transcript) => {
       input.value = appendTranscript(base, transcript);
@@ -81,11 +89,20 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
     onState: (state) => {
       const on = state === "listening";
       const working = state === "working";
+      live = on || working;
+      refresh();
       micButton.classList.toggle("recording", on);
       micButton.setAttribute("aria-pressed", String(on));
       micButton.disabled = working;
       listening.hidden = !on;
-      if (on) listeningLabel.textContent = `Listening · ${engine === cloud ? "Auto (written when you stop)" : micLanguageLabel(setting, window.navigator?.language)}`;
+      if (on) {
+        listeningLabel.textContent = `Listening · ${engine === cloud ? "Auto" : micLanguageLabel(setting, window.navigator?.language)}`;
+        wave.clear();
+        if (engine !== cloud) startMeter(window, wave.push).then((stopper) => (stopMeter = stopper));
+      } else {
+        stopMeter();
+        stopMeter = () => {};
+      }
       if (working) {
         transcribing = true;
         say("Transcribing…", true);
@@ -97,6 +114,20 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
       setIcon(micButton, on ? "stop" : "mic");
       label(micButton, on ? "Stop dictation (Esc)" : "Dictate (Alt+Shift+M)");
       if (state === "idle") {
+        if (stopAt) {
+          console.info(`[chronos] last words written ${Math.round(performance.now() - stopAt)} ms after stopping`);
+          stopAt = 0;
+        }
+        if (input.value.trim() && input.value !== origin) {
+          sendButton.classList.add("ready");
+          clearTimeout(readyTimer);
+          readyTimer = setTimeout(() => sendButton.classList.remove("ready"), 1600);
+        }
+        if (pendingSend) {
+          pendingSend = false;
+          if (input.value.trim()) setTimeout(() => form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true })), 0);
+          else say("Nothing was heard, so nothing was sent.");
+        }
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
         refresh();
@@ -106,7 +137,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   };
 
   const dictation = createDictation({ getLang: () => micLocale(setting, window.navigator?.language), ...handlers });
-  const cloud = createCloudDictation({ transcribe: transcribe || (async () => ""), ...handlers });
+  const cloud = createCloudDictation({ transcribe: transcribe || (async () => ""), onLevel: (level) => wave.push(level), ...handlers });
   let engine = dictation;
   const cloudReady = () => Boolean(transcribe) && cloud.supported && limits().transcribe !== false;
 
@@ -120,7 +151,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
     } else if (chosen) {
       say(`Voice input and replies now use ${chosen.name}.`);
     } else {
-      say("Auto: speak in English, Hindi or Telugu; your words are written when you stop. Replies follow the language you write in.");
+      say("Auto: speak in English, Hindi or Telugu; your words appear after each pause. Replies follow the language you write in.");
     }
   });
 
@@ -170,6 +201,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   setIcon(discardButton, "close");
   label(discardButton, "Discard dictation");
   discardButton.addEventListener("click", () => {
+    pendingSend = false;
     engine.abort();
     input.value = origin;
     grow();
@@ -188,6 +220,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
 
   function toggleMic() {
     if (engine.active) {
+      stopAt = performance.now();
       engine.stop();
       return;
     }
@@ -200,7 +233,7 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
     say("");
     base = input.value;
     origin = input.value;
-    if (engine === cloud) say("Auto: speak in any of the three languages. Your words appear when you stop.");
+    if (engine === cloud) say("Auto: speak in any of the three languages. Your words appear after each pause.");
     engine.start();
   }
 
@@ -257,7 +290,16 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (busy) return;
-    if (engine.active || cloud.busy) engine.abort();
+    if (engine.active || cloud.busy) {
+      pendingSend = true;
+      if (engine.active) {
+        stopAt = performance.now();
+        engine.stop();
+      }
+      say("Finishing your words, then sending…", true);
+      refresh();
+      return;
+    }
     const message = input.value.trim();
     if (!message && !attachments.length) return;
     const max = limits().messageChars;

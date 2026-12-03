@@ -7,7 +7,7 @@ import { normalizeQuery } from "./normalize.js";
 import type { SearchSession } from "./session.js";
 
 const englishChangeCue =
-  /\b(chang(?:e|ed|es|ing)|since|still|updated?|anything new|moved|differs?|different|correct|outdated|up to date|right now|now|today|latest|current(?:ly)?|these days)\b/i;
+  /\b(chang(?:e|ed|es|ing)|since|still|updated?|anything new|moved|differs?|different|correct|outdated|up to date)\b/i;
 
 export const changeCue = { test: (text: string) => englishChangeCue.test(text) || localizedChangeCue(text) };
 
@@ -50,15 +50,19 @@ export async function prefetchEvidence(input: {
   registry: Map<string, Source>;
   known: Set<string>;
   max: number;
+  deadlineMs?: number;
 }) {
   if (input.max <= 0 || !input.claims.length || !changeCue.test(input.question)) return null;
   const planned = planQueries(input.claims, input.max);
   if (!planned.length) return null;
 
+  const deadlineMs = input.deadlineMs ?? 4000;
+  const late = { results: [] as never[], error: "timed out" } as unknown as Awaited<ReturnType<typeof runSearch>>;
   const outcomes = await Promise.all(
     planned.map((p) => {
       const params: SearchParams = { query: p.query, domains: p.domains };
-      return runSearch(input.registry, params, (x) => input.session.search(x), input.known, (url) => input.session.page(url));
+      const run = runSearch(input.registry, params, (x) => input.session.search(x), input.known, (url) => input.session.page(url));
+      return Promise.race([run, new Promise<typeof late>((resolve) => setTimeout(() => resolve(late), deadlineMs))]);
     }),
   );
 

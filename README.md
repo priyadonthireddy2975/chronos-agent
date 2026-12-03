@@ -14,7 +14,8 @@ Open http://localhost:3000.
 
 Put your keys in `.env`:
 
-- `GOOGLE_GENERATIVE_AI_API_KEY`: Gemini (free tier works)
+- `GROQ_API_KEY`: Groq (chat and microphone transcription; free tier works). `LLM_PROVIDER` picks the provider: Groq when `GROQ_API_KEY` is set, otherwise Gemini.
+- `GOOGLE_GENERATIVE_AI_API_KEY`: Gemini, optional when using Groq. With it set you also get memory embeddings and the natural Telugu voice
 - `TAVILY_API_KEY`: web search
 
 Everything else in `.env.example` is optional. Requires Node 20 or newer.
@@ -41,11 +42,19 @@ Three languages are supported and tested: English, हिन्दी (Hindi) an
 
 `npm run eval:lang` (server running, real keys) asks real questions in English, Telugu, Hindi, mixed language and with language switches, and writes `evals/LAST_LANG.md`.
 
+### Speed
+
+A reply starts after memory lookup, an optional pre-search for change questions, and the model's first tokens. The page shows "Thinking…" at once. Embedding lookups are skipped when there is nothing stored to compare against and give up after 2.5 s, and the pre-search is abandoned after `PREFETCH_DEADLINE_MS` (4 s) so it can never hold the answer. Each reply logs `memoryMs`, `prefetchMs` and `firstTokenMs` in the server console to show where the time went. The pre-search runs only when a question uses an explicit change word (changed, since, still, updated, outdated; बदल, అప్డేట్/మార, ఇంకా), not for everyday words like now, today or latest, which the model can search for itself. `GEMINI_THINKING=auto` (the default) thinks minimally unless fresh evidence was fetched; fixed levels are `minimal`, `low`, `medium` and `high`. Model calls retry once, not three times, so a rate limit is reported quickly. Background memory jobs (embeddings and fact extraction) wait until the chat has been quiet for `BACKGROUND_IDLE_MS` (15 s) so they never compete with the next question for the free-tier limit of about 15 Gemini requests a minute. Timings: the server prints `transcribe`, `speak` and `metrics` lines, and the browser console prints how long the last words and the first reply word took. Using a flash-lite `GEMINI_MODEL` is faster still, at some cost in answer quality.
+
 ### Auto microphone
 
-Browsers cannot tell which language is being spoken, so the live dictation always listens in one chosen language. On **Auto**, the microphone instead records, and when you stop it the audio (converted to 16 kHz WAV in the browser) goes to `POST /api/transcribe`, where Gemini writes it in the language you spoke, each in its own script. Words therefore appear when you stop, not while you talk; choose English, Hindi or Telugu for live text. Recordings stop at 4 minutes, are limited to 10 MB and 12 a minute, and are not stored. If recording is unsupported, Auto falls back to live dictation in the browser's language. `TRANSCRIBE_MODEL` sets the model.
+Browsers cannot tell which language is being spoken, so live dictation listens in one chosen language. On **Auto Detect** the microphone records raw audio in the browser, shows a live waveform, and cuts it into phrases at each short pause (or at a brief dip in long speech). Each phrase (16 kHz WAV, sent as soon as you pause) goes to `POST /api/transcribe`, where Gemini writes it in the language you spoke, each in its own script, so the text appears while you are still talking and only the last phrase waits after you stop. Phrases are shown in spoken order, and each is detected separately, so you can switch language mid-way. While recording you have two choices: tap the microphone to stop and edit before sending, or tap the send arrow, which stops the microphone, waits for the last words and sends in one tap (this also works with live dictation in a chosen language). Recordings stop at 4 minutes, phrases are limited to 10 MB each and 40 a minute, and no audio is stored. If audio capture is unsupported, Auto falls back to live dictation in the browser's language. Requests ask Gemini for minimal thinking to keep each one fast (retried once without it if the model rejects that). If Google refuses the audio (for example a model without audio input), the server retries without the thinking option, then once with `TRANSCRIBE_FALLBACK_MODEL` (default `gemini-2.5-flash`), remembers what worked, and otherwise shows Google's reason on the page. `TRANSCRIBE_MODEL` sets the model; a smaller one such as a flash-lite model is quicker.
 
-### Natural Telugu voice
+### Using Groq
+
+On Groq (`LLM_PROVIDER=groq`) the chat model is `GROQ_MODEL` (default `llama-3.3-70b-versatile`) and Auto Detect transcription uses Groq Whisper (`GROQ_TRANSCRIBE_MODEL`, default `whisper-large-v3`, fallback `GROQ_TRANSCRIBE_FALLBACK`), which detects the spoken language itself. Whisper is weaker than Gemini on Telugu, especially when a sentence mixes Telugu and English. If `GOOGLE_GENERATIVE_AI_API_KEY` is also set, Auto Detect transcription uses Gemini instead (set `TRANSCRIBE_PROVIDER=groq` to force Whisper); the startup line `Auto mic transcription: ...` shows which is active. Whisper sometimes mistakes Telugu or Hindi for an unrelated language, so when it reports anything other than English, Hindi or Telugu (or writes the wrong script) the server re-reads the phrase as each of the three and keeps the one it is most confident about. Groq has no embeddings or Telugu voice, so without a Gemini key the memory search uses keywords and recency only and Telugu is read by the device voice. The server prints `Groq key check: ...` at startup.
+
+### Natural Telugu voice (Gemini key needed)
 
 Browser Telugu voices are often poor, so Telugu replies are read by Gemini speech instead (`POST /api/speak`, model `TTS_MODEL`, voice `TTS_VOICE`). It is a UI endpoint, not an agent tool, so web search is still the agent's only tool. English and Hindi stay on the device voice. The server caps each request at 600 characters, caches repeated sentences and allows 20 requests a minute. If the service fails or the browser blocks audio, that sentence falls back to the device voice and a notice is shown once. There is no setting for it in the app; set `TTS_ENABLED=0` to turn it off. Text sent for Telugu playback goes to Google, as chat text already does. It uses the free-tier Gemini quota.
 
@@ -69,7 +78,7 @@ npm run eval
 npm run eval:live
 ```
 
-`npm run eval` runs 256 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
+`npm run eval` runs 281 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
 
 `npm run bench` compares the search layer before and after the latest changes with a simulated provider and writes `evals/LAST_BENCH.md`.
 

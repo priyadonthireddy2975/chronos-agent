@@ -11,10 +11,12 @@
     "eval": "tsx evals/run.ts",
     "eval:live": "tsx evals/live.ts",
     "bench": "tsx evals/bench.ts",
-    "eval:lang": "tsx evals/lang-live.ts"
+    "eval:lang": "tsx evals/lang-live.ts",
+    "latency": "tsx scripts/latency.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/groq": "^4.0.90",
     "@fastify/static": "^11.0.0",
     "ai": "^7.0.185",
     "better-sqlite3": "^13.2.0",

@@ -39,6 +39,13 @@ export default function register(test: Register) {
   test("prefetch: the number of queries is capped", () => planQueries(claims, 2).length === 2 && planQueries(claims, 0).length === 0);
   test("prefetch: the change cue is recognised for change questions and absent for plain recall", () =>
     changeCue.test("Has any pricing changed since then?") && changeCue.test("Is that still correct today?") && !changeCue.test("What did I ask you on 3 November?"));
+  test("prefetch: a slow search is abandoned at the deadline so the answer is not held up", async () => {
+    const provider = fakeProvider(pages, 800);
+    const { session } = makeSession(provider);
+    const started = Date.now();
+    const out = await prefetchEvidence({ claims: claims.slice(0, 2), question: "Has any pricing changed since then?", session, registry: new Map(), known: new Set(), max: 5, deadlineMs: 60 });
+    return Date.now() - started < 400 && out !== null && out.answered === 0 && out.text === "";
+  });
   test("prefetch: a plain recall question makes no search", async () => {
     const provider = fakeProvider(pages);
     const { session } = makeSession(provider);

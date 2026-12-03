@@ -10,6 +10,14 @@ const claim = (subject: string, value: string) => ({ subject, attribute: "price"
 const src = (id: number, title: string, url: string, snippet: string, publishedDate: string | null = null) => ({ id, title, url, publishedDate, snippet });
 
 export default function register(test: Register) {
+  test("memory: no embedding request is made when nothing has been stored to compare against", async () => {
+    let calls = 0;
+    await buildMemoryPack({ userId: "nobody-at-all", conversationId: "x", text: "What is the best CRM?", now, timezone: "Asia/Kolkata", embedQuery: async () => {
+      calls++;
+      return new Float32Array(8);
+    } });
+    return calls === 0;
+  });
   test("failure: a provider error becomes a clear result, never an exception or an invented answer", async () => {
     const provider = fakeProvider(() => [], 0, () => true);
     const { session } = makeSession(provider);

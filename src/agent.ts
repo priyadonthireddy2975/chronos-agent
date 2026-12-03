@@ -1,4 +1,4 @@
-import { google } from "@ai-sdk/google";
+import { chatModel, thinkingOptions } from "./llm.js";
 import { streamText, tool, stepCountIs, type ModelMessage } from "ai";
 import { z } from "zod";
 import { config } from "./config.js";
@@ -73,6 +73,11 @@ type AgentInput = {
   evidence: string;
 };
 
+export function thinkingFor(configured: string, memory: string, evidence: string): "minimal" | "low" | "medium" | "high" {
+  if (configured === "minimal" || configured === "low" || configured === "medium" || configured === "high") return configured;
+  return evidence ? "low" : "minimal";
+}
+
 export function runAgent({ messages, registry, memory, now, timezone, language, userId, known, session, evidence }: AgentInput) {
   const webSearch = tool({
     description:
@@ -139,12 +144,13 @@ export function runAgent({ messages, registry, memory, now, timezone, language, 
   });
 
   return streamText({
-    model: google(config.model),
+    model: chatModel(),
     system: systemPrompt(now, timezone, memory, evidence, language),
     messages,
     tools: memory ? { web_search: webSearch, compare_claim: compareClaim } : { web_search: webSearch },
+    maxRetries: 1,
     stopWhen: stepCountIs(config.search.maxSteps),
     ...(config.temperature !== undefined ? { temperature: config.temperature } : {}),
-    providerOptions: { google: { thinkingConfig: { thinkingLevel: config.thinkingLevel } } },
+    providerOptions: thinkingOptions(thinkingFor(config.thinking, memory, evidence)),
   });
 }

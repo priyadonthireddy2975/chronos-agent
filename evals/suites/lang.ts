@@ -1,4 +1,4 @@
-import { systemPrompt } from "../../src/agent.js";
+import { systemPrompt, thinkingFor } from "../../src/agent.js";
 import { addTurn, ftsQuery, searchTurns } from "../../src/memory/db.js";
 import { buildMemoryPack } from "../../src/memory/retrieve.js";
 import { changeCue } from "../../src/search/prefetch.js";
@@ -197,6 +197,9 @@ export default function register(test: Register) {
   });
   test("prompt: the model is told not to explain which language it is answering in", () => {
     return /Never comment on the language you are using or why you chose it/.test(systemPrompt(now, zone, "", "", null)) && /Never comment on the language you are using/.test(systemPrompt(now, zone, "", "", { code: "hi", name: "Hindi" }));
+  });
+  test("thinking: plain questions think minimally, only questions with fetched evidence think a little, and a fixed setting wins", () => {
+    return thinkingFor("auto", "", "") === "minimal" && thinkingFor("auto", "some memory", "") === "minimal" && thinkingFor("auto", "", "evidence") === "low" && thinkingFor("high", "", "") === "high" && thinkingFor("minimal", "memory", "evidence") === "minimal";
   });
   test("prompt: Auto Detect sets no fixed language, so each message is answered in its own language", () => {
     const text = systemPrompt(now, zone, "", "", null);

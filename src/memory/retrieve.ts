@@ -47,11 +47,13 @@ function clip(text: string, max: number) {
 }
 
 async function semanticTurns(input: Input, minSimilarity: number): Promise<TurnRow[]> {
-  const embedQuery = input.embedQuery ?? (config.hasGeminiKey ? (t: string) => embedText(t, "query", 4000) : null);
+  const embedQuery = input.embedQuery ?? (config.hasGeminiKey ? (t: string) => embedText(t, "query", 2500, 0) : null);
   if (!embedQuery) return [];
   try {
+    const stored = loadEmbeddings(input.userId, input.conversationId, config.embeddingModel);
+    if (!stored.length) return [];
     const query = await embedQuery(input.text);
-    const scored = loadEmbeddings(input.userId, input.conversationId, config.embeddingModel)
+    const scored = stored
       .map((e) => ({ id: e.turnId, score: dot(query, e.vector) }))
       .filter((x) => x.score >= minSimilarity)
       .sort((a, b) => b.score - a.score)

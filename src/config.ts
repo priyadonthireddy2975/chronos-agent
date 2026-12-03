@@ -23,15 +23,27 @@ export function readSearchConfig(env: Env = process.env) {
     cacheMaxEntries: num(env, "CACHE_MAX_ENTRIES", 200),
     prefetchEnabled: (env.PREFETCH_ENABLED ?? "1").trim() !== "0",
     prefetchMax: num(env, "PREFETCH_MAX_QUERIES", 5),
+    prefetchDeadlineMs: num(env, "PREFETCH_DEADLINE_MS", 4000),
     maxSteps: Math.max(1, num(env, "AGENT_MAX_STEPS", 5)),
   };
 }
 
+const groqKey = Boolean(process.env.GROQ_API_KEY?.trim());
+const geminiKey = Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim());
+const wanted = (process.env.LLM_PROVIDER ?? "").trim().toLowerCase();
+const provider: "groq" | "gemini" = wanted === "gemini" ? "gemini" : wanted === "groq" ? "groq" : groqKey ? "groq" : "gemini";
+
 export const config = {
+  provider,
+  groqModel: process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile",
+  groqTranscribeModel: process.env.GROQ_TRANSCRIBE_MODEL ?? "whisper-large-v3",
+  groqTranscribeFallback: process.env.GROQ_TRANSCRIBE_FALLBACK ?? "whisper-large-v3-turbo",
+  hasLlmKey: provider === "groq" ? groqKey : geminiKey,
+  hasGroqKey: groqKey,
   port: Number(process.env.PORT ?? 3000),
   model: process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
   temperature: process.env.GEMINI_TEMPERATURE ? Number(process.env.GEMINI_TEMPERATURE) : 0.3,
-  thinkingLevel: (process.env.GEMINI_THINKING ?? "low") as "minimal" | "low" | "medium" | "high",
+  thinking: (["minimal", "low", "medium", "high"].includes(process.env.GEMINI_THINKING ?? "") ? process.env.GEMINI_THINKING : "auto") as "auto" | "minimal" | "low" | "medium" | "high",
   embeddingModel: process.env.EMBEDDING_MODEL ?? "gemini-embedding-001",
   embeddingDims: 768,
   minSimilarity: Number(process.env.MEMORY_MIN_SIMILARITY ?? 0.6),
@@ -42,7 +54,8 @@ export const config = {
     model: process.env.TTS_MODEL ?? "gemini-3.8-flash-tts",
     voice: process.env.TTS_VOICE ?? "Kore",
   },
-  hasGeminiKey: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+  backgroundIdleMs: Number(process.env.BACKGROUND_IDLE_MS ?? 15000),
+  hasGeminiKey: geminiKey,
   search: readSearchConfig(),
   cost: {
     inputUsdPerMTok: num(process.env, "COST_INPUT_USD_PER_MTOK", 0.3),

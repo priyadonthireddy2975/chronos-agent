@@ -1,3 +1,4 @@
+import { idleFor } from "../activity.js";
 import { config } from "../config.js";
 import {
   enqueueJob,
@@ -26,7 +27,7 @@ async function handle(job: JobRow) {
     return;
   }
   if (job.type === "extract_claims") {
-    if (!config.hasGeminiKey) return;
+    if (!config.hasLlmKey) return;
     await extractAndStoreClaims(payload as ExtractPayload);
   }
 }
@@ -41,7 +42,7 @@ export function startWorker() {
 
   let busy = false;
   const tick = async () => {
-    if (busy) return;
+    if (busy || !idleFor(config.backgroundIdleMs)) return;
     const job = nextJob();
     if (!job) return;
     busy = true;

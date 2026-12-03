@@ -1,4 +1,4 @@
-import { google } from "@ai-sdk/google";
+import { chatModel, structuredOptions } from "../llm.js";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { config } from "../config.js";
@@ -40,9 +40,9 @@ export async function extractAndStoreClaims(payload: ExtractPayload) {
   if (hasClaimsForTurn(payload.turnId)) return 0;
 
   const { object } = await generateObject({
-    model: google(config.model),
+    model: chatModel(),
     schema,
-    providerOptions: { google: { thinkingConfig: { thinkingLevel: config.thinkingLevel } } },
+    providerOptions: structuredOptions(config.thinking === "auto" ? "low" : config.thinking),
     prompt: [
       "Extract the concrete, checkable facts that the ANSWER states (prices, plan limits, versions, release dates, features, names of current office holders).",
       "Only include facts that appear in the ANSWER. Skip opinions, advice and vague statements. Return an empty list if there are none.",
