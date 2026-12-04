@@ -62,3 +62,34 @@ export function pickGroqModels(ids: string[], chat: string, transcribe: string, 
   const chosenFallback = ids.includes(fallback) && fallback !== chosenTranscribe ? fallback : (whisper.find((m) => m !== chosenTranscribe) ?? fallback);
   return { chat: chosenChat, transcribe: chosenTranscribe, fallback: chosenFallback };
 }
+
+export function tavilyKeyShape(key: string | undefined) {
+  if (!key) return "missing";
+  if (/^tvly-[A-Za-z0-9_-]{16,}$/.test(key)) return "ok";
+  if (/^\s|\s$|^["']|["']$/.test(key)) return "has extra spaces or quotes around it";
+  return `has an unexpected shape (${key.length} characters, and it does not start with "tvly-")`;
+}
+
+export async function checkTavilyKey(key: string | undefined, fetchImpl: typeof fetch = fetch) {
+  const shape = tavilyKeyShape(key);
+  if (shape === "missing") return { ok: false, message: "TAVILY_API_KEY is not set in .env." };
+  try {
+    const response = await fetchImpl("https://api.tavily.com/usage", {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (response.status === 401 || response.status === 403) {
+      return { ok: false, message: `Tavily says the key is not valid.${shape === "ok" ? "" : ` The key in .env ${shape}.`} Copy the full key again from the Tavily dashboard into .env, with no spaces or quotes, then restart.` };
+    }
+    if (response.status === 429) return { ok: true, message: "Tavily key accepted (the service is rate limiting right now)." };
+    if (response.status === 432 || response.status === 433) return { ok: false, message: "Tavily key is valid but its plan limit has been reached." };
+    if (!response.ok) return { ok: true, message: `Could not confirm the Tavily key (status ${response.status}).` };
+    const data: any = await response.json().catch(() => null);
+    const used = data?.key?.usage ?? data?.account?.plan_usage;
+    const limit = data?.key?.limit ?? data?.account?.plan_limit;
+    const detail = typeof used === "number" ? ` ${used}${typeof limit === "number" ? ` of ${limit}` : ""} credits used this cycle.` : "";
+    return { ok: true, message: `Tavily key accepted.${detail}` };
+  } catch {
+    return { ok: true, message: "Could not reach Tavily to check the key (offline?)." };
+  }
+}

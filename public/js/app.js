@@ -29,8 +29,9 @@ let conversationId = null;
 let lastUser = null;
 let limits = { attachmentChars: 100000, attachmentCount: 5, messageChars: 4000, pdfBytes: 15 * 1024 * 1024 };
 const streams = new Map();
+const voiceLanguages = new Set(["te"]);
 const speaker = createSpeaker(window, {
-  languages: new Set(["te"]),
+  languages: voiceLanguages,
   enabled: () => limits.naturalVoice !== false,
   fetchAudio: async (text, signal) => {
     const response = await fetch("/api/speak", { method: "POST", headers: headers(), body: JSON.stringify({ text }), signal });
@@ -66,6 +67,10 @@ fetch("/api/limits")
   .then((r) => r.json())
   .then((data) => {
     limits = { ...limits, ...data };
+    if (Array.isArray(data.voiceLanguages)) {
+      voiceLanguages.clear();
+      data.voiceLanguages.forEach((code) => voiceLanguages.add(code));
+    }
   })
   .catch(() => {});
 
@@ -217,7 +222,7 @@ async function refreshList() {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "item" + (c.id === conversationId ? " active" : "");
-      button.textContent = (c.title || "Conversation").slice(0, 60);
+      button.textContent = c.title || "Conversation";
       const small = document.createElement("small");
       small.textContent = new Date(c.last_at).toLocaleString();
       if (streams.has(c.id)) {

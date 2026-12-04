@@ -43,8 +43,40 @@ export function quarantine(input: string) {
   return { text: kept.join(" ").trim(), removed };
 }
 
+const secretShapes: RegExp[] = [
+  /\bsk-(?:proj-|live-|ant-)?[A-Za-z0-9_-]{20,}/,
+  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{30,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bAIza[0-9A-Za-z_-]{35}\b/,
+  /\bAQ\.[A-Za-z0-9._-]{20,}/,
+  /\bgsk_[A-Za-z0-9]{20,}/,
+  /\btvly-[A-Za-z0-9-]{12,}/,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bbearer\s+[A-Za-z0-9._~+/=-]{20,}/i,
+  /\b(?:api[-_ ]?key|secret|token|passwd|password|pwd|access[-_ ]?key)\s*[:=]\s*["']?[^\s"']{8,}/i,
+];
+
+function looksOpaque(word: string) {
+  if (word.length < 32 || word.length >= 40 || !/^[A-Za-z0-9+/_=-]+$/.test(word)) return false;
+  const digits = (word.match(/\d/g) ?? []).length;
+  const upper = (word.match(/[A-Z]/g) ?? []).length;
+  const lower = (word.match(/[a-z]/g) ?? []).length;
+  if (digits < 3 || lower + upper < 8) return false;
+  const parts = word.split(/[-_]/);
+  const dictionaryLike = parts.length >= 3 && parts.every((part) => /^[a-z]+$/i.test(part) && part.length <= 14);
+  return !dictionaryLike;
+}
+
+export function containsSecret(text: string) {
+  return secretShapes.some((shape) => shape.test(text)) || text.split(/\s+/).some(looksOpaque);
+}
+
 export function sanitizeQuery(query: string) {
-  if (/\b(?:sk|pk|key|token|secret|bearer)[-_ ]?[A-Za-z0-9_-]{16,}/i.test(query)) {
+  if (containsSecret(query)) {
     return { query: "", changed: true, problem: "the query looks like it contains a credential" };
   }
   const stripped = query

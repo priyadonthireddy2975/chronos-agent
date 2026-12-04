@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { plainContent } from "../attachments.js";
 import {
   claimsForTurns,
   lastOtherConversationTurns,
@@ -101,7 +102,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
 
   const chosen = new Map<number, TurnRow>();
   let used = 0;
-  const cost = (turn: TurnRow) => tokensOf(clip(turn.content, turn.role === "user" ? 500 : 1400)) + 14;
+  const cost = (turn: TurnRow) => tokensOf(clip(plainContent(turn.content), turn.role === "user" ? 500 : 1400)) + 14;
   const claimReserve = Math.min(280, Math.floor(budget * 0.2));
 
   const digestBudget = cue && windows.length ? Math.min(450, Math.floor(budget * 0.3)) : 0;
@@ -115,7 +116,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
       const entries: string[] = [];
       let room = digestBudget - digestUsed - tokensOf(head) - 20;
       for (const row of found.rows) {
-        const line = `- ${formatLocal(row.created_at, timezone).slice(11)} ${clip(row.content, 100)}`;
+        const line = `- ${formatLocal(row.created_at, timezone).slice(11)} ${clip(plainContent(row.content), 100)}`;
         if (tokensOf(line) > room) break;
         room -= tokensOf(line);
         entries.push(line);
@@ -167,7 +168,7 @@ export async function buildMemoryPack(input: Input): Promise<MemoryPack> {
     lines.push("Past messages (oldest first, times in the user's timezone):");
     for (const turn of ordered) {
       const who = turn.role === "user" ? "user" : "you";
-      lines.push(`[${formatLocal(turn.created_at, timezone)}] ${who}: ${clip(turn.content, turn.role === "user" ? 500 : 1400)}`);
+      lines.push(`[${formatLocal(turn.created_at, timezone)}] ${who}: ${clip(plainContent(turn.content), turn.role === "user" ? 500 : 1400)}`);
     }
   }
   if (claimLines.length) {

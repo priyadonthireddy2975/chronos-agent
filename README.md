@@ -2,6 +2,8 @@
 
 A chat agent with web search (Tavily) and dated memory of earlier conversations. It can answer questions like "What did I ask on 3 November? Is that still correct?" and report, per fact, whether it changed.
 
+For how it works, see [DESIGN.md](DESIGN.md) (one page of decisions and trade-offs) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (architecture, flow diagrams, stack and repository map).
+
 ## Run it
 
 ```
@@ -14,6 +16,9 @@ Open http://localhost:3000.
 
 Put your keys in `.env`:
 
+- `npm run doctor` checks the Gemini, Groq and Tavily keys, the speech model and the server address, and prints PASS/FAIL for each (`--search` also runs one real search). It makes live calls, so it needs internet.
+- `SARVAM_API_KEY` (optional): reads English, Hindi and Telugu answers aloud with Sarvam's voice instead of the device voice. Sarvam is a separate service: new accounts get free starter credits, then it is pay-as-you-go (about ₹30 per 10,000 characters for the default `bulbul:v3`), so check current pricing on their site. `SARVAM_TTS_MODEL` (default `bulbul:v3`) and `SARVAM_SPEAKER` (default `shubh`) pick the voice. Without the key nothing changes.
+- `HOST`: the server listens on this computer only (`127.0.0.1`). Set `HOST=0.0.0.0` to let other devices on your network open it; anyone who can reach it can use your API keys and read stored memory.
 - `GROQ_API_KEY`: Groq (chat and microphone transcription; free tier works). `LLM_PROVIDER` picks the provider: Groq when `GROQ_API_KEY` is set, otherwise Gemini.
 - `GOOGLE_GENERATIVE_AI_API_KEY`: Gemini, optional when using Groq. With it set you also get memory embeddings and the natural Telugu voice
 - `TAVILY_API_KEY`: web search
@@ -22,14 +27,14 @@ Everything else in `.env.example` is optional. Requires Node 20 or newer.
 
 ## Pasting and voice
 
-- Paste a long text (800+ characters or 10+ lines) and it becomes a card above the box. Click it to read it all, or remove it. Type an instruction next to it; the full text is sent, never cut. Limits: `ATTACHMENT_MAX_CHARS` (100000) and `ATTACHMENT_MAX_COUNT` (5), and the server refuses anything bigger.
+- Paste a long text (800+ characters or 10+ lines) and it becomes a card above the box. Click it to read it all, or remove it. Type an instruction next to it. The full text is stored on the server, and each message sends the model only the parts that fit `ATTACHMENT_CONTEXT_CHARS` (24000), chosen by relevance to what you ask, so later questions about earlier documents still work. Limits: `ATTACHMENT_MAX_CHARS` (100000) and `ATTACHMENT_MAX_COUNT` (5), and the server refuses anything bigger.
 - The microphone fills the box as you speak and never sends by itself. Stop with the button or Esc, edit, then send. Alt+Shift+M toggles it.
 - The speaker under each reply reads it aloud with pause and stop. Nothing plays unless you press it, or switch on "Read new replies aloud".
 - Uses the browser's built-in speech support: Chrome, Edge and Safari. Chrome sends dictation audio to Google's service, so it needs internet. Other browsers get a disabled mic with an explanation.
 
 ## Files and editing
 
-The paperclip in the message box adds PDFs and plain-text files (txt, md, csv, json, code and similar); you can also drag them onto the box. PDF text is extracted on the server; scanned PDFs without a text layer and Word files are refused with a message (save Word files as PDF). Files become the same attachment cards as pasted text, with the same limits. Under each of your messages, Copy copies it and Edit loads it back into the box to send again as a new message.
+The paperclip in the message box adds PDFs, photos (PNG, JPEG, WebP, HEIC; Gemini reads the text in English, Hindi or Telugu, including handwriting and forms; `IMAGE_MAX_BYTES`, default 10 MB) and plain-text files (txt, md, csv, json, code and similar); you can also drag them onto the box. PDF text is extracted on the server. Scanned or photographed PDFs with no text layer are read by Gemini instead (up to 14 MB; slower, one Gemini call, and a very long scan may be cut off). Word files are refused with a message (save them as PDF). Files become the same attachment cards as pasted text, with the same limits. Under each of your messages, Copy copies it and Edit loads it back into the box to send again as a new message.
 
 ## Languages
 
@@ -78,7 +83,7 @@ npm run eval
 npm run eval:live
 ```
 
-`npm run eval` runs 281 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
+`npm run eval` runs 332 offline cases: dates, the four comparison states, change timing, citation checks (including earlier mismatches as regressions), search budget, deadline, concurrency and cache behaviour, provider failure, conflicting sources, missing memory, whole-day recall, malicious pages, and restart persistence. No API keys needed.
 
 `npm run bench` compares the search layer before and after the latest changes with a simulated provider and writes `evals/LAST_BENCH.md`.
 

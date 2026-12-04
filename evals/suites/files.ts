@@ -56,7 +56,7 @@ export default function register(test: Register) {
   });
   test("files: extracted text is tidied without losing paragraphs", () => tidy("a  \r\n\r\n\r\n\r\nb \n") === "a\n\nb");
   test("files: file kinds are recognised by extension or type, and Word files are not guessed at", () => {
-    return kindOf({ name: "a.PDF", type: "" }) === "pdf" && kindOf({ name: "x", type: "application/pdf" }) === "pdf" && kindOf({ name: "n.md", type: "" }) === "text" && kindOf({ name: "d.csv", type: "text/csv" }) === "text" && kindOf({ name: "r.docx", type: "" }) === "unsupported" && kindOf({ name: "p.png", type: "image/png" }) === "unsupported";
+    return kindOf({ name: "a.PDF", type: "" }) === "pdf" && kindOf({ name: "x", type: "application/pdf" }) === "pdf" && kindOf({ name: "n.md", type: "" }) === "text" && kindOf({ name: "d.csv", type: "text/csv" }) === "text" && kindOf({ name: "r.docx", type: "" }) === "unsupported" && kindOf({ name: "p.png", type: "image/png" }) === "image" && kindOf({ name: "IMG_1.HEIC", type: "" }) === "image" && kindOf({ name: "x.gif", type: "image/gif" }) === "unsupported";
   });
   test("files: a file label survives the round trip and ordinary pasted text is not mistaken for a file", () => {
     const text = labelled("notes.txt", "  hello\nworld ");

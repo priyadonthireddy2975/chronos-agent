@@ -12,7 +12,8 @@
     "eval:live": "tsx evals/live.ts",
     "bench": "tsx evals/bench.ts",
     "eval:lang": "tsx evals/lang-live.ts",
-    "latency": "tsx scripts/latency.ts"
+    "latency": "tsx scripts/latency.ts",
+    "doctor": "tsx scripts/doctor.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.129",

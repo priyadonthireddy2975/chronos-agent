@@ -6,22 +6,29 @@ import { z } from "zod";
 import type { ModelMessage } from "ai";
 import { config } from "./config.js";
 import { runAgent, publicSource, type Source } from "./agent.js";
-import { addTurn, addTurnWithJobs, conversationTurns, listConversations, recentTurns } from "./memory/db.js";
+import { addTurnWithJobs, addUserTurn, attachmentSummaryByTurn, attachmentTextsByTurn, conversationTurns, listConversations, recentTurns } from "./memory/db.js";
+import { buildAttachmentContext } from "./attachment-context.js";
 import { buildMemoryPack } from "./memory/retrieve.js";
 import { safeTimezone } from "./time.js";
 import { startWorker } from "./jobs/worker.js";
 import { auditCitations, citedIds, scrubInternal } from "./citations.js";
+import { mergeConsecutive } from "./history.js";
+import { createRateLimiter } from "./ratelimit.js";
+import { friendlyError, logLine } from "./errors.js";
+import { dominantScript } from "./text.js";
 import { createSession } from "./search/session.js";
 import { prefetchEvidence } from "./search/prefetch.js";
 import { buildMetrics, unverifiedNotice } from "./metrics.js";
 import { neutralizeMarkers, stripUnknownUrls } from "./safety.js";
-import { languageSetting, selectedLanguage } from "./lang.js";
+import { inputLanguageHint, languageSetting, selectedLanguage } from "./lang.js";
 import { touch } from "./activity.js";
-import { checkGeminiKey, checkGroqKey, pickGroqModels } from "./keycheck.js";
+import { checkGeminiKey, checkGroqKey, checkTavilyKey, pickGroqModels } from "./keycheck.js";
 import { createGroqTranscriber, createTranscriber, TranscribeError, transcribeMaxBytes } from "./transcribe.js";
-import { createSpeechService, SpeechError, speechMaxChars } from "./speech.js";
+import { imageToText, imageMaxBytes, imageTypes } from "./ocr.js";
+import { sarvamSynthesize } from "./sarvam.js";
+import { createSpeechService, SpeechError, validateSpeechModel, speechMaxChars } from "./speech.js";
 import { ExtractError, pdfMaxBytes, pdfToText } from "./extract.js";
-import { attachmentLimits, checkAttachments, composeMessage, splitMessage } from "./attachments.js";
+import { attachmentLimits, attachmentStub, checkAttachments, plainContent, splitMessage } from "./attachments.js";
 
 const idPattern = /^[A-Za-z0-9_-]{8,80}$/;
 const profilePattern = /^[a-z0-9_-]{1,40}$/;
@@ -34,12 +41,30 @@ const body = z.object({
   language: z.string().regex(languageSetting).optional(),
 });
 
+function parseSources(raw: string | null) {
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
 function profileOf(header: unknown) {
   const value = typeof header === "string" ? header.trim().toLowerCase() : "";
   return profilePattern.test(value) ? value : config.defaultProfile;
 }
 
+const chatLimiter = createRateLimiter(config.chatPerMinute);
 const app = Fastify({ logger: false });
+app.setErrorHandler((error: { statusCode?: number; message?: string }, _request, reply) => {
+  const status = error.statusCode ?? 500;
+  if (status === 413) return reply.code(413).send({ error: "That file or message is too large." });
+  if (status >= 400 && status < 500) return reply.code(status).send({ error: "The request was not valid." });
+  logLine("server error", error);
+  return reply.code(500).send({ error: "Something went wrong on the server. Try again." });
+});
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 await app.register(fastifyStatic, { root: publicDir });
 
@@ -50,12 +75,42 @@ app.post("/api/extract", { bodyLimit: pdfMaxBytes }, async (request, reply) => {
   try {
     return await pdfToText(new Uint8Array(request.body));
   } catch (error) {
+    if (error instanceof ExtractError && error.reason === "no-text" && config.hasGeminiKey) {
+      const allowed = ocrLimiter.take(profileOf(request.headers["x-profile"]));
+      if (!allowed.ok) return reply.code(429).send({ error: `Too many scans. Wait ${allowed.retryAfterSec} seconds.` });
+      try {
+        return await imageToText(new Uint8Array(request.body), "application/pdf", { apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.ocrModel });
+      } catch (ocrError) {
+        if (ocrError instanceof ExtractError) return reply.code(ocrError.status).send({ error: ocrError.message });
+        throw ocrError;
+      }
+    }
     if (error instanceof ExtractError) return reply.code(error.status).send({ error: error.message });
     throw error;
   }
 });
 
-const speech = createSpeechService({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.speech.model, voice: config.speech.voice });
+const speechModel = validateSpeechModel(config.speech.model);
+const useSarvam = Boolean(config.sarvam.key);
+const speech = useSarvam
+  ? createSpeechService({ apiKey: config.sarvam.key, model: `sarvam:${config.sarvam.model}`, voice: config.sarvam.speaker, synthesizeImpl: (text) => sarvamSynthesize(text, { apiKey: config.sarvam.key, model: config.sarvam.model, speaker: config.sarvam.speaker }) })
+  : createSpeechService({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.speech.model, voice: config.speech.voice });
+const ocrLimiter = createRateLimiter(20);
+for (const type of imageTypes) app.addContentTypeParser(type, { parseAs: "buffer", bodyLimit: imageMaxBytes }, (_request, payload, done) => done(null, payload));
+
+app.post("/api/extract-image", { bodyLimit: imageMaxBytes }, async (request, reply) => {
+  const mime = String(request.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (!Buffer.isBuffer(request.body) || !imageTypes.has(mime)) return reply.code(415).send({ error: "Send a PNG, JPEG, WebP or HEIC image." });
+  const allowed = ocrLimiter.take(profileOf(request.headers["x-profile"]));
+  if (!allowed.ok) return reply.code(429).send({ error: `Too many photos. Wait ${allowed.retryAfterSec} seconds.` });
+  touch();
+  try {
+    return await imageToText(new Uint8Array(request.body), mime, { apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY, model: config.ocrModel });
+  } catch (error) {
+    if (error instanceof ExtractError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  }
+});
 
 app.addContentTypeParser("audio/wav", { parseAs: "buffer", bodyLimit: transcribeMaxBytes }, (_request, payload, done) => done(null, payload));
 
@@ -101,7 +156,11 @@ app.get("/api/limits", async () => ({
   attachmentCount: attachmentLimits.maxCount,
   messageChars: 4000,
   pdfBytes: pdfMaxBytes,
-  naturalVoice: config.speech.enabled && config.hasGeminiKey,
+  naturalVoice: config.speech.enabled && (useSarvam || (config.hasGeminiKey && speechModel.ok)),
+  voiceLanguages: useSarvam ? ["en", "hi", "te"] : ["te"],
+  voiceProvider: useSarvam ? "sarvam" : "gemini",
+  imageBytes: imageMaxBytes,
+  images: config.hasGeminiKey,
   transcribe: config.hasGeminiKey || config.hasGroqKey,
 }));
 
@@ -114,14 +173,17 @@ app.get("/api/conversations/:id", async (request, reply) => {
   const userId = profileOf(request.headers["x-profile"]);
   const { id } = request.params as { id: string };
   if (!idPattern.test(id)) return reply.code(400).send({ error: "invalid id" });
+  const texts = attachmentTextsByTurn(userId, id);
   const messages = conversationTurns(userId, id).map((t) => {
-    const split = t.role === "user" ? splitMessage(t.content) : { message: t.content, attachments: [] as string[] };
+    const stored = t.role === "user" ? (texts.get(t.id) ?? []) : [];
+    const legacy = t.role === "user" && !stored.length ? splitMessage(t.content) : null;
+    const split = legacy ?? { message: t.content, attachments: stored };
     return {
       role: t.role,
       content: split.message,
       attachments: split.attachments,
       createdAt: t.created_at,
-      sources: t.sources_json ? JSON.parse(t.sources_json) : [],
+      sources: parseSources(t.sources_json),
     };
   });
   return { id, messages };
@@ -134,13 +196,14 @@ app.post("/api/chat", async (request, reply) => {
   }
   touch();
   const userId = profileOf(request.headers["x-profile"]);
+  const allowed = chatLimiter.take(userId);
+  if (!allowed.ok) return reply.code(429).header("Retry-After", String(allowed.retryAfterSec)).send({ error: `Too many messages. Wait ${allowed.retryAfterSec} seconds and try again.` });
   const { conversationId } = parsed.data;
   const attachments = parsed.data.attachments ?? [];
-  const message = parsed.data.message.trim();
+  const message = parsed.data.message.trim().replaceAll('<attachment index="', '<attachment index ="');
   if (!message && !attachments.length) return reply.code(400).send({ error: "empty message" });
   const attachmentError = checkAttachments(attachments);
   if (attachmentError) return reply.code(413).send({ error: attachmentError });
-  const stored = composeMessage(message, attachments);
   const timezone = safeTimezone(parsed.data.timezone);
   const now = new Date();
   const startedAt = Date.now();
@@ -157,11 +220,19 @@ app.post("/api/chat", async (request, reply) => {
     Connection: "keep-alive",
   });
 
-  const send = (event: object) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  const controller = new AbortController();
+  reply.raw.on("close", () => {
+    if (!reply.raw.writableEnded) controller.abort();
+  });
+  const send = (event: object) => {
+    if (reply.raw.destroyed || reply.raw.writableEnded) return;
+    reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
   send({ type: "status", text: "Thinking…" });
+  let searching = 0;
   const slowTimer = setTimeout(() => {
-    if (firstTokenMs === null) send({ type: "status", text: "Still working. The model is slower than usual right now." });
-  }, 6000);
+    if (firstTokenMs === null && !searching) send({ type: "status", text: "Still working…" });
+  }, 9000);
   let memoryMs = 0;
   let prefetchMs = 0;
 
@@ -178,7 +249,7 @@ app.post("/api/chat", async (request, reply) => {
     const memory = await buildMemoryPack({ userId, conversationId, text: message || "attached text", now, timezone });
     memoryMs = Date.now() - memoryStart;
     windowStart = memory.windows.map((w) => new Date(w.from)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    addTurn(userId, conversationId, "user", stored, null, now.toISOString());
+    const userTurnId = addUserTurn(userId, conversationId, message, attachments, now.toISOString());
 
     if (process.env.DEBUG_MEMORY) {
       console.log("memory:", { ...memory.signals, turns: memory.turnCount, claims: memory.claimCount, tokens: memory.tokens });
@@ -190,10 +261,16 @@ app.post("/api/chat", async (request, reply) => {
       });
     }
 
-    const history: ModelMessage[] = recentTurns(userId, conversationId, 12).map((t) => ({
-      role: t.role,
-      content: t.content,
-    }));
+    const summaries = attachmentSummaryByTurn(userId, conversationId);
+    const history: ModelMessage[] = mergeConsecutive(
+      recentTurns(userId, conversationId, 12).map((t) => {
+        const attached = summaries.get(t.id);
+        if (!attached) return { role: t.role, content: plainContent(t.content) };
+        const stub = attachmentStub(attached.count, attached.chars, Boolean(t.content.trim()));
+        return { role: t.role, content: t.content.trim() ? `${t.content}\n${stub}` : stub };
+      }),
+    ).map((t) => ({ role: t.role, content: t.content }));
+    const attached = buildAttachmentContext({ userId, conversationId, message, currentTurnId: userTurnId, budgetChars: config.attachmentContextChars });
 
     const memoryText = neutralizeMarkers(memory.text);
     memoryUrls = memoryText.match(/https?:\/\/[^\s)\]]+/g) ?? [];
@@ -208,9 +285,16 @@ app.post("/api/chat", async (request, reply) => {
         if (pre.answered > 0) send({ type: "status", text: `Checked ${pre.answered} source${pre.answered === 1 ? "" : "s"} for your earlier answers` });
       }
     }
-    const result = runAgent({ messages: history, registry, memory: memoryText, now, timezone, language: selectedLanguage(parsed.data.language), userId, known, session, evidence });
+    if (controller.signal.aborted) throw new Error("cancelled");
+    const fixedLanguage = selectedLanguage(parsed.data.language);
+    const last = history[history.length - 1];
+    if (fixedLanguage && last && last.role === "user" && typeof last.content === "string") {
+      last.content = `${last.content}\n\n[Reply entirely in ${fixedLanguage.name}.]`;
+    }
+    const result = runAgent({ signal: controller.signal, languageHint: fixedLanguage ? "" : inputLanguageHint(message, attachments.join("\n")), attachments: attached.text, messages: history, registry, memory: memoryText, now, timezone, language: fixedLanguage, userId, known, session, evidence });
 
     for await (const part of result.fullStream) {
+      if (controller.signal.aborted) break;
       if (part.type === "text-delta") {
         if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt;
         answer += part.text;
@@ -223,6 +307,7 @@ app.post("/api/chat", async (request, reply) => {
         if (part.toolName !== "web_search") compares++;
         if (part.toolName === "web_search") {
           const input = part.input as { query?: string };
+          searching++;
           send({ type: "status", text: `Searching: ${input.query ?? ""}` });
         } else {
           send({ type: "status", text: "Comparing with earlier answers" });
@@ -230,26 +315,25 @@ app.post("/api/chat", async (request, reply) => {
       } else if (part.type === "error") {
         failed = true;
         const err = part.error;
-        console.error("model error:", err);
-        send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        logLine("model error", err);
+        send({ type: "error", message: friendlyError(err) });
       }
     }
   } catch (error) {
     failed = true;
-    console.error("request failed:", error);
-    const text = error instanceof Error ? error.message : "unknown error";
-    send({ type: "error", message: text });
+    if (!controller.signal.aborted) logLine("request failed", error);
+    send({ type: "error", message: friendlyError(error) });
   }
 
   clearTimeout(slowTimer);
-  if (!failed && answer) {
+  if (!failed && answer && !controller.signal.aborted) {
     const all = [...registry.values()];
     const audited = auditCitations(scrubInternal(answer), all, { sinceDate: windowStart, now, known: [...known] });
     for (const r of audited.rejections) console.log(`citation rejected [${r.id}]: ${r.reason} | ${r.segment.slice(0, 120)}`);
     const guarded = stripUnknownUrls(audited.text, [...all.map((x) => x.url), ...memoryUrls]);
     if (guarded.removed) console.log(`removed ${guarded.removed} unknown link(s) from the answer`);
     answer = guarded.text;
-    const notice = unverifiedNotice(session);
+    const notice = unverifiedNotice(session, dominantScript(answer));
     if (notice) answer = `${answer}\n\n${notice}`;
     send({ type: "final", text: answer });
     const cited = citedIds(answer);
@@ -286,8 +370,8 @@ process.on("unhandledRejection", (reason) => console.error("unhandled rejection:
 process.on("uncaughtException", (error) => console.error("uncaught exception:", error));
 
 startWorker();
-await app.listen({ port: config.port, host: "0.0.0.0" });
-console.log(`Chronos running on http://localhost:${config.port}`);
+await app.listen({ port: config.port, host: config.host });
+console.log(`Chronos running on http://localhost:${config.port}${config.host === "127.0.0.1" ? " (this computer only; set HOST=0.0.0.0 to allow your network)" : ` (listening on ${config.host})`}`);
 console.log(`Auto mic transcription: ${useGeminiForSpeech ? "Gemini" : config.hasGroqKey ? "Groq Whisper" : "off"}`);
 if (config.provider === "groq" && config.hasGroqKey) {
   const key = await checkGroqKey(process.env.GROQ_API_KEY, [config.groqModel, config.groqTranscribeModel]);
@@ -304,6 +388,14 @@ if (config.provider === "groq" && config.hasGroqKey) {
   } else {
     console.error(`Groq key check: ${key.message}`);
   }
+}
+if (useSarvam) console.log(`Voice: Sarvam (${config.sarvam.model}, ${config.sarvam.speaker}) for English, Hindi and Telugu`);
+else if (!speechModel.ok && config.speech.enabled) console.error(speechModel.message);
+if (process.env.TAVILY_API_KEY) {
+  const tavily = await checkTavilyKey(process.env.TAVILY_API_KEY);
+  (tavily.ok ? console.log : console.error)(`Tavily key check: ${tavily.message}`);
+} else {
+  console.error("Tavily key check: TAVILY_API_KEY is not set in .env, so web search will not work.");
 }
 if (config.hasGeminiKey) {
   const key = await checkGeminiKey(process.env.GOOGLE_GENERATIVE_AI_API_KEY);

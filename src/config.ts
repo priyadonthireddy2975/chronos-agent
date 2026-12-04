@@ -9,6 +9,11 @@ function num(env: Env, name: string, fallback: number) {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+export function readHost(env: Env = process.env) {
+  const value = (env.HOST ?? "").trim();
+  return value || "127.0.0.1";
+}
+
 export function readSearchConfig(env: Env = process.env) {
   return {
     maxPerTurn: num(env, "SEARCH_MAX_PER_TURN", 8),
@@ -23,7 +28,7 @@ export function readSearchConfig(env: Env = process.env) {
     cacheMaxEntries: num(env, "CACHE_MAX_ENTRIES", 200),
     prefetchEnabled: (env.PREFETCH_ENABLED ?? "1").trim() !== "0",
     prefetchMax: num(env, "PREFETCH_MAX_QUERIES", 5),
-    prefetchDeadlineMs: num(env, "PREFETCH_DEADLINE_MS", 4000),
+    prefetchDeadlineMs: num(env, "PREFETCH_DEADLINE_MS", 2500),
     maxSteps: Math.max(1, num(env, "AGENT_MAX_STEPS", 5)),
   };
 }
@@ -34,6 +39,7 @@ const wanted = (process.env.LLM_PROVIDER ?? "").trim().toLowerCase();
 const provider: "groq" | "gemini" = wanted === "gemini" ? "gemini" : wanted === "groq" ? "groq" : groqKey ? "groq" : "gemini";
 
 export const config = {
+  host: readHost(),
   provider,
   groqModel: process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile",
   groqTranscribeModel: process.env.GROQ_TRANSCRIBE_MODEL ?? "whisper-large-v3",
@@ -54,6 +60,14 @@ export const config = {
     model: process.env.TTS_MODEL ?? "gemini-3.8-flash-tts",
     voice: process.env.TTS_VOICE ?? "Kore",
   },
+  sarvam: {
+    key: (process.env.SARVAM_API_KEY ?? "").trim(),
+    model: process.env.SARVAM_TTS_MODEL ?? "bulbul:v3",
+    speaker: process.env.SARVAM_SPEAKER ?? "shubh",
+  },
+  ocrModel: process.env.OCR_MODEL ?? process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
+  chatPerMinute: num(process.env, "CHAT_PER_MINUTE", 30),
+  attachmentContextChars: num(process.env, "ATTACHMENT_CONTEXT_CHARS", 24000),
   backgroundIdleMs: Number(process.env.BACKGROUND_IDLE_MS ?? 15000),
   hasGeminiKey: geminiKey,
   search: readSearchConfig(),

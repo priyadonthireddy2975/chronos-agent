@@ -130,6 +130,12 @@ export function cloudSupport(win = window) {
   return { ok: true, Context };
 }
 
+function closeContext(context) {
+  try {
+    Promise.resolve(context?.close?.()).catch(() => {});
+  } catch {}
+}
+
 export function createCloudDictation({ transcribe, onText, onState, onError, onLevel, watchdogMs = 2500, win = window }) {
   const support = cloudSupport(win);
   let state = "idle";
@@ -172,7 +178,7 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
       sink?.disconnect();
     } catch {}
     stream?.getTracks().forEach((track) => track.stop());
-    context?.close?.();
+    closeContext(context);
     node = source = sink = stream = context = null;
   };
 
@@ -221,6 +227,7 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
 
   async function start() {
     if (!support.ok || state !== "idle") return;
+    state = "starting";
     const mine = ++run;
     jobs = [];
     emitted = 0;
@@ -237,22 +244,24 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
     recordedFrames = 0;
     context = new support.Context();
     Promise.resolve(context.resume?.()).catch(() => {});
+    let media;
     try {
-      stream = await win.navigator.mediaDevices.getUserMedia({ audio: true });
+      media = await win.navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (error) {
-      context?.close?.();
-      context = null;
       if (mine !== run) return;
+      closeContext(context);
+      context = null;
+      state = "idle";
       onError?.(error?.name === "NotFoundError" ? "No microphone was found. Connect one and try again." : "Microphone access is blocked. Allow it from the site settings next to the address bar, then try again.");
       return;
     }
     if (mine !== run) {
-      stream.getTracks().forEach((track) => track.stop());
-      context?.close?.();
-      context = null;
+      media.getTracks().forEach((track) => track.stop());
       return;
     }
+    stream = media;
     if (context.state === "suspended") await Promise.resolve(context.resume?.()).catch(() => {});
+    if (mine !== run || !context) return;
     rate = context.sampleRate;
     segmenter = createSegmenter({ rate });
     source = context.createMediaStreamSource(stream);
@@ -274,7 +283,9 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
       seen += block.length;
       if (!heard && !warned && seen > rate * 3) {
         warned = true;
-        onError?.("I cannot hear any sound. Check that the right microphone is selected and not muted.");
+        const track = stream?.getAudioTracks?.()?.[0];
+        const label = track?.label ? ` The browser is using "${track.label}"${track.muted ? " and reports it as muted" : ""}.` : "";
+        onError?.(`I cannot hear any sound. Check that the right microphone is selected and not muted.${label}`);
       }
       const segment = segmenter.feed(block);
       if (segment) submit(mine, segment);
@@ -292,6 +303,10 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
   }
 
   function stop() {
+    if (state === "starting") {
+      abort();
+      return;
+    }
     if (state !== "listening") return;
     const mine = run;
     let last = segmenter?.flush();
@@ -319,6 +334,9 @@ export function createCloudDictation({ transcribe, onText, onState, onError, onL
     },
     get busy() {
       return state === "working";
+    },
+    get starting() {
+      return state === "starting";
     },
     start,
     stop,

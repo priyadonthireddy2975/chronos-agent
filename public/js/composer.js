@@ -156,14 +156,14 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   });
 
   setIcon(attachButton, "attach");
-  label(attachButton, "Add PDF or text files");
+  label(attachButton, "Add PDF, photo or text files");
   fileInput.accept = acceptTypes;
   attachButton.addEventListener("click", () => fileInput.click());
 
   async function addFiles(files) {
     const messages = [];
     for (const file of files) {
-      const result = await readFile(file, { pdfBytes: limits().pdfBytes });
+      const result = await readFile(file, { pdfBytes: limits().pdfBytes, imageBytes: limits().imageBytes, images: limits().images !== false });
       if (!result.ok) {
         messages.push(result.message);
         continue;
@@ -219,6 +219,10 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
   }
 
   function toggleMic() {
+    if (engine.starting) {
+      engine.abort();
+      return;
+    }
     if (engine.active) {
       stopAt = performance.now();
       engine.stop();
@@ -276,6 +280,9 @@ export function createComposer({ form, onSubmit, limits, transcribe = null, stor
     if (event.altKey && event.shiftKey && event.code === "KeyM") {
       event.preventDefault();
       toggleMic();
+    } else if (event.key === "Escape" && engine.starting) {
+      event.preventDefault();
+      engine.abort();
     } else if (event.key === "Escape" && engine.active) {
       event.preventDefault();
       engine.stop();

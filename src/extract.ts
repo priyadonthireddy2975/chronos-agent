@@ -6,6 +6,7 @@ export class ExtractError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly reason?: "no-text",
   ) {
     super(message);
   }
@@ -29,6 +30,6 @@ export async function pdfToText(data: Uint8Array) {
     throw new ExtractError("That PDF could not be read. It may be damaged or password protected.", 422);
   }
   const text = tidy(result.text);
-  if (text.length < 20) throw new ExtractError("This PDF has no selectable text. It may be a scan; paste the text instead.", 422);
+  if (text.length < 20) throw new ExtractError("This PDF has no selectable text. It may be a scan; paste the text instead.", 422, "no-text");
   return { text, pages: result.totalPages };
 }

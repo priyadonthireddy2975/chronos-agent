@@ -1,4 +1,4 @@
-import { capitalEntities, clause, generic, numbersOf, occurrences, orderedKnown, periodsCompatible, periodsOf } from "./text.js";
+import { capitalEntities, clause, dominantScript, generic, indicWords, normalizeDigits, numbersOf, occurrences, orderedKnown, periodsCompatible, periodsOf, stemOf } from "./text.js";
 
 export function citedIds(text: string) {
   const ids = new Set<number>();
@@ -19,13 +19,14 @@ export type Check = {
 type Options = { entities?: string[]; known?: string[]; sinceDate?: Date | null; now?: Date };
 
 const recencyCue =
-  /\b(since|recently|newly|just (?:announced|launched|released|changed)|this week|this month|last week|announced|launched|released|introduced)\b/i;
-const currentCue = /\b(now|currently|today|current)\b/i;
+  /\b(since|recently|newly|just (?:announced|launched|released|changed)|this week|this month|last week|announced|launched|released|introduced)\b|हाल ही में|हाल में|घोषणा|जारी किया|ఇటీవల|ప్రకటించ|విడుదల/i;
+const currentCue = /\b(now|currently|today|current)\b|अभी|वर्तमान|आज|ప్రస్తుతం|ఇప్పుడు|ఈరోజు/i;
 const staleDays = 540;
 
-export function validateClaimSource(segment: string, source: AuditSource, options: Options = {}): Check {
+export function validateClaimSource(rawSegment: string, source: AuditSource, options: Options = {}): Check {
   const now = options.now ?? new Date();
-  const haystack = `${source.title} ${source.url} ${source.snippet}`.toLowerCase().replace(/(\d),(?=\d)/g, "$1");
+  const segment = normalizeDigits(rawSegment);
+  const haystack = normalizeDigits(`${source.title} ${source.url} ${source.snippet}`).toLowerCase().replace(/(\d),(?=\d)/g, "$1");
   const head = `${source.title} ${source.url}`.toLowerCase();
   const entities = options.entities ?? (options.known ? orderedKnown(segment, options.known) : capitalEntities(segment));
   const dims = { entity: true, value: true, billing: true, temporal: true, predicate: true };
@@ -76,9 +77,13 @@ export function validateClaimSource(segment: string, source: AuditSource, option
   }
 
   if (!numbers.length) {
-    const entitySet = new Set(entities);
+    const entitySet = new Set([...entities, ...capitalEntities(segment)]);
     const predicates = [...new Set((segment.toLowerCase().match(/[a-z][a-z-]{4,}/g) ?? []).filter((w) => !generic.has(w) && !entitySet.has(w)))];
     if (predicates.length >= 2 && !predicates.some((w) => haystack.includes(w))) {
+      fail("predicate", "the source does not discuss what is claimed");
+    }
+    const words = indicWords(segment);
+    if (words.length >= 3 && indicWords(haystack).length >= 3 && !words.some((w) => haystack.includes(stemOf(w)))) {
       fail("predicate", "the source does not discuss what is claimed");
     }
   }
@@ -88,11 +93,17 @@ export function validateClaimSource(segment: string, source: AuditSource, option
 
 export type Rejection = { id: number; reason: string; segment: string };
 
+const unconfirmed = {
+  latin: "I could not confirm this from the sources I found.",
+  devanagari: "मैं इसे अपने मिले स्रोतों से पुष्टि नहीं कर पाया।",
+  telugu: "ఈ సమాచారాన్ని నేను కనుగొన్న మూలాల నుండి నిర్ధారించలేకపోయాను.",
+};
+
 export function auditCitations(text: string, sources: AuditSource[], context: { sinceDate?: Date | null; now?: Date; known?: string[] } = {}) {
   const byId = new Map(sources.map((s) => [s.id, s]));
   const rejections: Rejection[] = [];
   const lines = text.split("\n").map((line) => {
-    const segments = line.split(/(?<=[.!?])\s+(?=[A-Z*])/);
+    const segments = line.split(/(?<=[.!?।॥])\s+(?=[A-Z*\d"“(]|\p{Script=Devanagari}|\p{Script=Telugu})/u);
     return segments
       .map((segment) => {
         const plain = segment.replace(/\[\d+(?:\s*,\s*\d+)*\]/g, " ");
@@ -117,8 +128,8 @@ export function auditCitations(text: string, sources: AuditSource[], context: { 
           kept += good.length;
           return good.length ? ` [${good.join(", ")}]` : "";
         });
-        if (lostKnown && kept === 0 && !/could not confirm/i.test(rewritten)) {
-          return `${rewritten.replace(/\s+$/, "")} I could not confirm this from the sources I found.`;
+        if (lostKnown && kept === 0 && !/could not confirm|నిర్ధారించలేకపోయాను|पुष्टि नहीं कर पाया/i.test(rewritten)) {
+          return `${rewritten.replace(/\s+$/, "")} ${unconfirmed[dominantScript(plain)]}`;
         }
         return rewritten;
       })

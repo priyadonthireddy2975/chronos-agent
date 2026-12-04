@@ -56,7 +56,7 @@ const hush = (blocks: number) => {
   for (let i = 0; i < blocks; i++) FakeContext.last.node.onaudioprocess(block(0));
 };
 
-function rig(options: { transcribe?: (b: any) => Promise<string>; deny?: boolean; watchdogMs?: number } = {}) {
+function rig(options: { transcribe?: (b: any) => Promise<string>; deny?: boolean; watchdogMs?: number; gate?: Promise<void> } = {}) {
   const tracks = { stopped: 0 };
   const win: any = {
     AudioContext: FakeContext,
@@ -67,6 +67,7 @@ function rig(options: { transcribe?: (b: any) => Promise<string>; deny?: boolean
     navigator: {
       mediaDevices: {
         getUserMedia: async () => {
+          if (options.gate) await options.gate;
           if (options.deny) throw Object.assign(new Error("no"), { name: "NotAllowedError" });
           return { getTracks: () => [{ stop: () => tracks.stopped++ }] };
         },
@@ -397,6 +398,45 @@ export default function register(test: Register) {
     r.dictation.stop();
     await until(() => r.states.includes("idle"));
     return r.errors.length === 1 && r.errors[0] === "The transcription service is busy. Try again in a moment." && r.texts[r.texts.length - 1] === "ok";
+  });
+  test("fix mic: cancelling while the permission prompt is open releases the stream and stays idle", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    const r = rig({ gate });
+    const starting = r.dictation.start();
+    await new Promise((x) => setTimeout(x, 5));
+    const wasStarting = r.dictation.starting;
+    r.dictation.abort();
+    open();
+    await starting;
+    await new Promise((x) => setTimeout(x, 10));
+    return wasStarting && !r.dictation.active && r.tracks.stopped === 1 && !r.states.includes("listening") && r.errors.length === 0;
+  });
+  test("fix mic: a second start while the first is waiting for permission does not open two streams", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    const r = rig({ gate });
+    const a = r.dictation.start();
+    const b = r.dictation.start();
+    open();
+    await Promise.all([a, b]);
+    r.dictation.abort();
+    await new Promise((x) => setTimeout(x, 10));
+    return r.tracks.stopped === 1 && r.states.filter((x) => x === "listening").length === 1;
+  });
+  test("fix mic: a late permission result after cancel and a new session does not disturb the new session", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    const first = rig({ gate });
+    const p = first.dictation.start();
+    first.dictation.abort();
+    const second = rig();
+    await second.dictation.start();
+    open();
+    await p;
+    const alive = second.dictation.active && second.tracks.stopped === 0;
+    second.dictation.abort();
+    return alive && first.tracks.stopped === 1 && !first.dictation.active;
   });
   test("auto mic: silence reports that nothing was heard, and blocked microphone access is explained", async () => {
     const quiet = rig();

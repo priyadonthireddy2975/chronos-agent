@@ -21,7 +21,7 @@ export type SearchOutcome = {
   quarantined?: number;
 };
 
-export type SearchErrorCode = "budget" | "deadline" | "unavailable" | "invalid";
+export type SearchErrorCode = "budget" | "deadline" | "unavailable" | "invalid" | "auth" | "quota" | "rate_limited";
 
 export class SearchError extends Error {
   constructor(

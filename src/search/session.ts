@@ -16,6 +16,7 @@ export type SessionStats = {
   extracts: number;
   extractCacheHits: number;
   quarantined: number;
+  errorCode: string | null;
   firstStartMs: number | null;
   lastEndMs: number | null;
 };
@@ -59,6 +60,7 @@ export class SearchSession {
     extracts: 0,
     extractCacheHits: 0,
     quarantined: 0,
+    errorCode: null,
     firstStartMs: null,
     lastEndMs: null,
   };
@@ -139,7 +141,10 @@ export class SearchSession {
         return sanitizeOutcome(raw);
       } catch (error) {
         this.stats.failed++;
-        if (error instanceof SearchError) throw error;
+        if (error instanceof SearchError) {
+          this.stats.errorCode = error.code;
+          throw error;
+        }
         const detail = error instanceof Error ? error.message.slice(0, 80) : "unknown error";
         throw new SearchError("unavailable", `The web search service could not be reached (${detail}). Do not guess current values; tell the user that current information could not be checked.`);
       } finally {

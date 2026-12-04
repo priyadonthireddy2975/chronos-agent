@@ -1,3 +1,12 @@
+export function safeUrl(url) {
+  try {
+    const parsed = new URL(String(url));
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "#";
+  } catch {
+    return "#";
+  }
+}
+
 export function inline(parent, text, urls) {
   text.split(/(\*\*[^*]+\*\*|\[\d+(?:\s*,\s*\d+)*\])/g).forEach((part) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
@@ -13,7 +22,7 @@ export function inline(parent, text, urls) {
         if (url) {
           const a = document.createElement("a");
           a.className = "cite";
-          a.href = url;
+          a.href = safeUrl(url);
           a.target = "_blank";
           a.rel = "noopener";
           a.textContent = String(id);
@@ -58,7 +67,7 @@ function addSources(bubble, sources) {
   sources.forEach((source) => {
     const line = document.createElement("div");
     const link = document.createElement("a");
-    link.href = source.url;
+    link.href = safeUrl(source.url);
     link.target = "_blank";
     link.rel = "noopener";
     link.textContent = source.title;

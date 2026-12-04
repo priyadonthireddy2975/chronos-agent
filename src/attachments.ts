@@ -55,3 +55,58 @@ export function checkAttachments(attachments: string[]) {
   }
   return null;
 }
+
+export function attachmentStub(count: number, chars: number, hasMessage: boolean) {
+  if (!count) return "";
+  const noun = count === 1 ? "document" : "documents";
+  return hasMessage ? `[Attached ${count} ${noun}, ${chars.toLocaleString("en-US")} characters in total]` : `[The user attached ${count} ${noun} (${chars.toLocaleString("en-US")} characters in total) without a message]`;
+}
+
+export function plainContent(content: string) {
+  const { message, attachments } = splitMessage(content);
+  if (!attachments.length) return content;
+  const chars = attachments.reduce((sum, text) => sum + text.length, 0);
+  const stub = attachmentStub(attachments.length, chars, Boolean(message.trim()));
+  return message.trim() ? `${message}\n${stub}` : stub;
+}
+
+export function titleFrom(raw: string, hasAttachment = false, max = 60) {
+  let text = raw;
+  const at = text.indexOf(open);
+  if (at !== -1 && (at === 0 || text[at - 1] === "\n")) {
+    text = text.slice(0, at);
+    hasAttachment = true;
+  }
+  text = text.replace(/\s+/g, " ").trim();
+  if (!text) return hasAttachment ? "Attached document" : "Conversation";
+  const graphemes = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), (part) => part.segment);
+  if (graphemes.length <= max) return text;
+  const cut = graphemes.slice(0, max - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.5 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+export function chunkText(text: string, size = 1200) {
+  const pieces = text
+    .replace(/\r/g, "")
+    .split(/\n{2,}|(?<=[.!?।॥])\s+/u)
+    .map((piece) => piece.trim())
+    .filter(Boolean);
+  const chunks: string[] = [];
+  let current = "";
+  const push = () => {
+    if (current) chunks.push(current);
+    current = "";
+  };
+  for (const piece of pieces) {
+    if (piece.length > size) {
+      push();
+      for (let i = 0; i < piece.length; i += size) chunks.push(piece.slice(i, i + size));
+      continue;
+    }
+    if (current && current.length + piece.length + 1 > size) push();
+    current = current ? `${current} ${piece}` : piece;
+  }
+  push();
+  return chunks;
+}

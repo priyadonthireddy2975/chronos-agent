@@ -58,10 +58,15 @@ export function buildMetrics(input: {
   };
 }
 
-export function unverifiedNotice(session: SearchSession) {
+export function unverifiedNotice(session: SearchSession, script: "latin" | "devanagari" | "telugu" = "latin") {
   const s = session.stats;
   const answered = s.cacheHits + s.deduped + Math.max(0, s.upstream - s.failed);
   if (s.requested === 0 || answered > 0) return null;
+  if (script === "devanagari") return "ध्यान दें: वेब खोज काम नहीं कर पाई, इसलिए यह उत्तर मौजूदा स्रोतों से जाँचा नहीं गया है।";
+  if (script === "telugu") return "గమనిక: వెబ్ శోధన పనిచేయలేదు, కాబట్టి ఈ సమాధానం ప్రస్తుత మూలాలతో సరిచూడబడలేదు.";
+  if (s.errorCode === "auth") return "Note: web search is not working because its API key was rejected, so this answer is not checked against current sources. Check TAVILY_API_KEY in .env.";
+  if (s.errorCode === "quota") return "Note: the web search plan limit has been reached, so this answer is not checked against current sources.";
+  if (s.errorCode === "rate_limited") return "Note: the web search service is rate limiting requests, so this answer is not checked against current sources. Try again in a moment.";
   if (s.failed > 0) return "Note: I could not reach the web search service, so this answer is not checked against current sources.";
   return "Note: I could not run the web search for this answer, so it is not checked against current sources.";
 }

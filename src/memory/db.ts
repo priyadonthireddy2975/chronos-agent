@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { chunkText, titleFrom } from "../attachments.js";
 
 const dbPath = path.resolve(process.env.DB_PATH ?? "data/chronos.db");
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -55,6 +56,33 @@ create table if not exists turn_embeddings (
   dim integer not null,
   vector blob not null
 );
+
+create table if not exists attachments (
+  id integer primary key autoincrement,
+  user_id text not null,
+  conversation_id text not null,
+  turn_id integer not null references turns(id),
+  idx integer not null,
+  chars integer not null,
+  text text not null,
+  created_at text not null
+);
+create index if not exists idx_attachments_turn on attachments (turn_id);
+create index if not exists idx_attachments_conv on attachments (user_id, conversation_id, turn_id);
+create table if not exists attachment_chunks (
+  id integer primary key autoincrement,
+  attachment_id integer not null references attachments(id),
+  user_id text not null,
+  conversation_id text not null,
+  turn_id integer not null,
+  seq integer not null,
+  text text not null
+);
+create index if not exists idx_chunks_attachment on attachment_chunks (attachment_id, seq);
+create virtual table if not exists attachment_chunks_fts using fts5(text, content='attachment_chunks', content_rowid='id');
+create trigger if not exists attachment_chunks_ai after insert on attachment_chunks begin
+  insert into attachment_chunks_fts(rowid, text) values (new.id, new.text);
+end;
 
 create table if not exists jobs (
   id integer primary key autoincrement,
@@ -144,7 +172,7 @@ export const addTurnWithJobs = db.transaction(
     makeJobs?: (turnId: number) => NewJob[],
   ) => {
     const turnId = Number(insertTurn.run(userId, conversationId, role, content, sourcesJson, createdAt).lastInsertRowid);
-    enqueueJob("embed_turn", { turnId });
+    if (content.trim()) enqueueJob("embed_turn", { turnId });
     for (const job of makeJobs?.(turnId) ?? []) enqueueJob(job.type, job.payload);
     return turnId;
   },
@@ -175,16 +203,16 @@ export function conversationTurns(userId: string, conversationId: string) {
 }
 
 export function listConversations(userId: string, limit: number) {
-  return db
+  const rows = db
     .prepare(
-      `select conversation_id as id,
-              min(created_at) as started_at,
-              max(created_at) as last_at,
-              count(*) as turns,
-              (select content from turns t2 where t2.conversation_id = t.conversation_id and t2.user_id = t.user_id and t2.role = 'user' order by t2.id asc limit 1) as title
-       from turns t where user_id = ? group by conversation_id order by last_at desc limit ?`,
+      `select conversation_id as id, min(created_at) as started_at, max(created_at) as last_at, count(*) as turns
+       from turns where user_id = ? group by conversation_id order by last_at desc limit ?`,
     )
-    .all(userId, limit) as Array<{ id: string; started_at: string; last_at: string; turns: number; title: string | null }>;
+    .all(userId, limit) as Array<{ id: string; started_at: string; last_at: string; turns: number }>;
+  return rows.map((row) => {
+    const first = firstUserTurnPreview(userId, row.id);
+    return { ...row, title: first ? titleFrom(first.head, first.hasAttachment) : "Conversation" };
+  });
 }
 
 export function turnsInWindow(userId: string, from: string, to: string, excludeConversation: string, limit: number) {
@@ -348,6 +376,10 @@ export function finishJob(id: number) {
   db.prepare("update jobs set status = 'done' where id = ?").run(id);
 }
 
+export function deferJob(id: number, delayMs: number) {
+  db.prepare("update jobs set status = 'pending', run_after = ? where id = ?").run(new Date(Date.now() + delayMs).toISOString(), id);
+}
+
 export function failJob(job: JobRow, error: string) {
   const attempts = job.attempts + 1;
   if (attempts >= 4) {
@@ -371,7 +403,7 @@ export function turnsMissingEmbedding(model: string, limit: number) {
   return db
     .prepare(
       `select t.id from turns t left join turn_embeddings e on e.turn_id = t.id and e.model = ?
-       where e.turn_id is null order by t.id desc limit ?`,
+       where e.turn_id is null and trim(t.content) != '' order by t.id desc limit ?`,
     )
     .all(model, limit) as Array<{ id: number }>;
 }
@@ -382,4 +414,86 @@ export function hasPendingEmbedJob(turnId: number) {
       .prepare("select 1 from jobs where type = 'embed_turn' and status in ('pending','running') and payload = ? limit 1")
       .get(JSON.stringify({ turnId })),
   );
+}
+
+export type AttachmentRow = { id: number; user_id: string; conversation_id: string; turn_id: number; idx: number; chars: number; text: string; created_at: string };
+export type ChunkRow = { id: number; attachment_id: number; turn_id: number; seq: number; text: string; idx: number; chars: number };
+
+export const addUserTurn = db.transaction(
+  (userId: string, conversationId: string, content: string, attachments: string[], createdAt: string) => {
+    const turnId = addTurnWithJobs(userId, conversationId, "user", content, null, createdAt);
+    const insertAttachment = db.prepare(
+      "insert into attachments (user_id, conversation_id, turn_id, idx, chars, text, created_at) values (?, ?, ?, ?, ?, ?, ?)",
+    );
+    const insertChunk = db.prepare(
+      "insert into attachment_chunks (attachment_id, user_id, conversation_id, turn_id, seq, text) values (?, ?, ?, ?, ?, ?)",
+    );
+    attachments.forEach((text, index) => {
+      const id = Number(insertAttachment.run(userId, conversationId, turnId, index + 1, text.length, text, createdAt).lastInsertRowid);
+      chunkText(text).forEach((chunk, seq) => insertChunk.run(id, userId, conversationId, turnId, seq, chunk));
+    });
+    return turnId;
+  },
+);
+
+export function attachmentsForTurn(userId: string, turnId: number) {
+  return db.prepare("select * from attachments where user_id = ? and turn_id = ? order by idx asc").all(userId, turnId) as AttachmentRow[];
+}
+
+export function attachmentSummaryByTurn(userId: string, conversationId: string) {
+  const rows = db
+    .prepare("select turn_id, count(*) as n, sum(chars) as chars from attachments where user_id = ? and conversation_id = ? group by turn_id")
+    .all(userId, conversationId) as Array<{ turn_id: number; n: number; chars: number }>;
+  return new Map(rows.map((row) => [row.turn_id, { count: row.n, chars: row.chars }]));
+}
+
+export function conversationAttachments(userId: string, conversationId: string) {
+  return db
+    .prepare("select id, turn_id, idx, chars, created_at from attachments where user_id = ? and conversation_id = ? order by turn_id asc, idx asc")
+    .all(userId, conversationId) as Array<Pick<AttachmentRow, "id" | "turn_id" | "idx" | "chars" | "created_at">>;
+}
+
+export function chunksOfAttachments(ids: number[]) {
+  if (!ids.length) return [] as ChunkRow[];
+  const marks = ids.map(() => "?").join(",");
+  return db
+    .prepare(
+      `select c.id, c.attachment_id, c.turn_id, c.seq, c.text, a.idx, a.chars
+       from attachment_chunks c join attachments a on a.id = c.attachment_id
+       where c.attachment_id in (${marks}) order by c.attachment_id asc, c.seq asc`,
+    )
+    .all(...ids) as ChunkRow[];
+}
+
+export function searchAttachmentChunks(userId: string, conversationId: string, query: string, limit: number) {
+  const q = ftsQuery(query);
+  if (!q) return [] as ChunkRow[];
+  return db
+    .prepare(
+      `select c.id, c.attachment_id, c.turn_id, c.seq, c.text, a.idx, a.chars
+       from attachment_chunks_fts f
+       join attachment_chunks c on c.id = f.rowid
+       join attachments a on a.id = c.attachment_id
+       where attachment_chunks_fts match ? and c.user_id = ? and c.conversation_id = ?
+       order by bm25(attachment_chunks_fts) limit ?`,
+    )
+    .all(q, userId, conversationId, limit) as ChunkRow[];
+}
+
+export function firstUserTurnPreview(userId: string, conversationId: string) {
+  const row = db
+    .prepare("select id, substr(content, 1, 600) as head from turns where user_id = ? and conversation_id = ? and role = 'user' order by id asc limit 1")
+    .get(userId, conversationId) as { id: number; head: string } | undefined;
+  if (!row) return undefined;
+  const has = db.prepare("select 1 from attachments where turn_id = ? limit 1").get(row.id);
+  return { head: row.head, hasAttachment: Boolean(has) };
+}
+
+export function attachmentTextsByTurn(userId: string, conversationId: string) {
+  const rows = db
+    .prepare("select turn_id, text from attachments where user_id = ? and conversation_id = ? order by turn_id asc, idx asc")
+    .all(userId, conversationId) as Array<{ turn_id: number; text: string }>;
+  const map = new Map<number, string[]>();
+  for (const row of rows) map.set(row.turn_id, [...(map.get(row.turn_id) ?? []), row.text]);
+  return map;
 }
